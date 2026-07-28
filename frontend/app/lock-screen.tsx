@@ -86,6 +86,10 @@ export default function LockScreen() {
 
   /**
    * Initialize: increment block count, load session, generate problem
+   * 
+   * Note: We use appId (string) as the dependency instead of app (object)
+   * because the app object reference changes when the store updates
+   * (e.g., after unlock), which would incorrectly re-trigger this effect.
    */
   useEffect(() => {
     const init = async () => {
@@ -111,7 +115,8 @@ export default function LockScreen() {
       }
     };
     init();
-  }, [app]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appId]);
 
   /**
    * Update timer every second (for cooldown countdown)
