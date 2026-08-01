@@ -1,52 +1,51 @@
 /**
- * App Lock Service (Milestone 5)
+ * App Lock Service — PREVIEW-ONLY STUB (Milestone 5 Roadmap)
  * 
- * This service integrates with react-native-app-lock (or similar native modules)
- * to detect when protected apps are launched and trigger the lock screen.
+ * ⚠️ THIS SERVICE IS INTENTIONALLY A NO-OP STUB ⚠️
  * 
- * ⚠️ IMPORTANT LIMITATIONS:
+ * This file is a placeholder documenting the Milestone 5 roadmap.
+ * The current MVP does NOT ship with automatic app detection.
  * 
- * This functionality REQUIRES a native Android build. It CANNOT work in:
- * - Expo Go
- * - The web preview
- * - iOS Simulator (uses Screen Time API instead)
+ * WHAT THE MVP CURRENTLY SHIPS (WORKS TODAY):
+ * ✅ Math challenge lock screen (via manual "▶️ Test Lock" button on each app)
+ * ✅ 3 difficulty levels with random problem generation
+ * ✅ Per-app unlock timers with real-time countdown
+ * ✅ Cooldown after failed attempts
+ * ✅ Motivational dashboard with statistics
+ * ✅ Onboarding, settings, protected apps management
  * 
- * To use this in production:
- * 1. Click "Publish" in Emergent (top right)
- * 2. Deploy the app
- * 3. Generate an Android build
- * 4. Install on a real Android device
- * 5. User grants Accessibility Service permission
- * 6. User grants "Draw over other apps" permission
+ * WHAT'S ROADMAPPED FOR FUTURE (M5 — REQUIRES NATIVE BUILD):
+ * ❌ Detecting when other apps (Instagram, TikTok, etc.) are opened
+ * ❌ Overlaying the lock screen on top of those apps
+ * ❌ Auto-launching the target app after correct answer
+ * ❌ Enumerating installed apps from PackageManager
  * 
- * How it works (when in a native build):
- * - AccessibilityService monitors app launches
- * - When a protected app is detected, launches Think First's lock screen
- * - Lock screen appears as an overlay via SYSTEM_ALERT_WINDOW
- * - After correct answer, unlocks the app for the set duration
+ * To implement M5 you would need to:
+ *   1. Install `react-native-app-lock` (or write a custom native module)
+ *   2. Add these Android permissions to app.json:
+ *      - BIND_ACCESSIBILITY_SERVICE
+ *      - SYSTEM_ALERT_WINDOW
+ *      - QUERY_ALL_PACKAGES
+ *      - PACKAGE_USAGE_STATS
+ *   3. Add a config plugin to register the AccessibilityService in AndroidManifest.xml
+ *   4. Wire the AccessibilityService callbacks to launch this app's lock screen route
+ *   5. Prepare Play Store review documentation justifying accessibility usage
+ *   6. Test on a real device (Expo Go CANNOT run these permissions)
  * 
- * For preview/testing:
- * - Users can tap the "play" button on any protected app to simulate
- *   the lock screen and test the full flow.
+ * Until then, users get the FULL challenge experience by tapping the
+ * "▶️ Test Lock" button next to each app in the Apps tab.
  */
 
-import { Platform } from 'react-native';
-
 /**
- * Check if the required permissions are granted
- * 
- * In a real native build, this would check:
- * - AccessibilityService enabled
- * - SYSTEM_ALERT_WINDOW permission granted
- * - QUERY_ALL_PACKAGES permission
+ * Placeholder: always reports capabilities as unavailable.
+ * The Apps screen and Home dashboard read this to decide whether
+ * to show the "▶️ Test Lock" manual trigger vs. relying on auto-detection.
  */
 export async function checkPermissions(): Promise<{
   accessibilityEnabled: boolean;
   overlayPermissionGranted: boolean;
   canDetectApps: boolean;
 }> {
-  // In preview mode, we return false for everything
-  // In a native build, these would call actual permission-check APIs
   return {
     accessibilityEnabled: false,
     overlayPermissionGranted: false,
@@ -55,85 +54,8 @@ export async function checkPermissions(): Promise<{
 }
 
 /**
- * Request required permissions from the user
- * 
- * In a real native build, this would:
- * 1. Open Android Accessibility Settings
- * 2. Guide user to enable Think First service
- * 3. Open overlay permission settings
- * 4. Return when user completes both
- */
-export async function requestPermissions(): Promise<boolean> {
-  if (Platform.OS !== 'android') {
-    console.warn('App detection only supported on Android');
-    return false;
-  }
-
-  // Placeholder - in real build this would call native APIs
-  console.log('[AppLockService] Permission request requires native build');
-  return false;
-}
-
-/**
- * Start monitoring for protected app launches
- * 
- * Called when app starts, after permissions are granted.
- * The native service will call back to our JS code when it detects
- * a protected app being launched.
- */
-export function startAppMonitoring(
-  protectedPackages: string[],
-  onAppLaunched: (packageName: string) => void
-): () => void {
-  console.log(
-    '[AppLockService] Would monitor packages:',
-    protectedPackages
-  );
-  console.log(
-    '[AppLockService] App monitoring requires native build — see comments in app-lock.service.ts'
-  );
-
-  // Return cleanup function (no-op in preview)
-  return () => {
-    console.log('[AppLockService] Cleanup called');
-  };
-}
-
-/**
- * Get list of installed apps on the device
- * 
- * In a native build, this queries the Android PackageManager.
- * In preview, we return an empty array (users use the Suggested Apps
- * or Custom Add flow instead).
- */
-export async function getInstalledApps(): Promise<
-  { name: string; packageName: string; icon: string | null }[]
-> {
-  if (Platform.OS !== 'android') {
-    return [];
-  }
-
-  // In real build: use react-native-installed-apps or similar
-  // For preview: return empty (users can add custom apps manually)
-  return [];
-}
-
-/**
- * Launch a specific app by package name
- * 
- * Called after user solves the challenge to open the app they wanted.
- * In native build, this uses Android Intent to launch the app.
- */
-export async function launchApp(packageName: string): Promise<boolean> {
-  console.log(
-    `[AppLockService] Would launch app: ${packageName} (requires native build)`
-  );
-  return false;
-}
-
-/**
- * Check if app monitoring is currently active
+ * Placeholder: intentionally does nothing.
  */
 export function isMonitoringActive(): boolean {
-  return false; // Not active in preview
+  return false;
 }
