@@ -1,0 +1,47 @@
+{
+  "skills": {
+    "debug-mantra": {
+      "commit": "a1fc303b274ed06c32d405ba5a6db00ded6e5663",
+      "computedHash": "c4a80f7dfc40553bed3da107e51aedbc2a552c74868b20df392fc32469f3991a",
+      "skillPath": "skills/engineering/debug-mantra/SKILL.md",
+      "source": "thananon/9arm-skills",
+      "sourceType": "github"
+    },
+    "management-talk": {
+      "commit": "a1fc303b274ed06c32d405ba5a6db00ded6e5663",
+      "computedHash": "fbeebbab46b8cb3d2214bc52fbedd6b619e7b8d0b71ce0768e17aee3a1a12164",
+      "skillPath": "skills/productivity/management-talk/SKILL.md",
+      "source": "thananon/9arm-skills",
+      "sourceType": "github"
+    },
+    "post-mortem": {
+      "commit": "a1fc303b274ed06c32d405ba5a6db00ded6e5663",
+      "computedHash": "bcec0fdc9d378e1f268c66220b14f0bdf34d6307282e20b5791db2c34de63a33",
+      "skillPath": "skills/engineering/post-mortem/SKILL.md",
+      "source": "thananon/9arm-skills",
+      "sourceType": "github"
+    },
+    "qwen-agent": {
+      "commit": "a1fc303b274ed06c32d405ba5a6db00ded6e5663",
+      "computedHash": "3e23b4cb72a6693dc0f4d31de863cbe405a417b04d766c7f03f6c3ee847e5afb",
+      "skillPath": "skills/engineering/qwen-agent/SKILL.md",
+      "source": "thananon/9arm-skills",
+      "sourceType": "github"
+    },
+    "qwenchance": {
+      "commit": "a1fc303b274ed06c32d405ba5a6db00ded6e5663",
+      "computedHash": "46cf3f452d684e6a1313940894f2dac405926b71f200541e33d455788e8ae9f6",
+      "skillPath": "skills/productivity/qwenchance/SKILL.md",
+      "source": "thananon/9arm-skills",
+      "sourceType": "github"
+    },
+    "scrutinize": {
+      "commit": "a1fc303b274ed06c32d405ba5a6db00ded6e5663",
+      "computedHash": "3600645a223f19a491f415943cadb5f83e630de209b538455c42af464f523ed0",
+      "skillPath": "skills/engineering/scrutinize/SKILL.md",
+      "source": "thananon/9arm-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
