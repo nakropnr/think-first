@@ -11,11 +11,22 @@ import { ChallengeSession } from '@/src/types';
 import { StorageService } from './storage.service';
 
 /**
- * Get the session for a specific app
+ * Get the session for a specific app.
+ * Automatically clears sessions whose cooldown has already expired so
+ * the user starts with fresh attempts after waiting out a cooldown.
  */
 export async function getSession(appId: string): Promise<ChallengeSession | null> {
   const sessions = await StorageService.getChallengeSessions();
-  return sessions[appId] || null;
+  const session = sessions[appId];
+  if (!session) return null;
+
+  if (session.cooldownUntil !== null && session.cooldownUntil <= Date.now()) {
+    delete sessions[appId];
+    await StorageService.setChallengeSessions(sessions);
+    return null;
+  }
+
+  return session;
 }
 
 /**
@@ -36,20 +47,25 @@ export async function recordFailedAttempt(
   maxAttempts: number,
   cooldownMinutes: number
 ): Promise<ChallengeSession> {
+  const now = Date.now();
   const existing = await getSession(appId);
-  const attempts = (existing?.attempts || 0) + 1;
-  
+  const priorAttempts =
+    existing?.cooldownUntil && existing.cooldownUntil <= now
+      ? 0
+      : existing?.attempts || 0;
+  const attempts = priorAttempts + 1;
+
   const session: ChallengeSession = {
     appId,
     attempts,
     // If reached max attempts, set cooldown
     cooldownUntil:
       attempts >= maxAttempts
-        ? Date.now() + cooldownMinutes * 60 * 1000
+        ? now + cooldownMinutes * 60 * 1000
         : existing?.cooldownUntil || null,
-    lastAttempt: Date.now(),
+    lastAttempt: now,
   };
-  
+
   await updateSession(session);
   return session;
 }

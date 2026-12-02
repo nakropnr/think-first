@@ -48,7 +48,11 @@ import {
   recordFailedAttempt,
   resetSession,
 } from '@/src/services/challenge.service';
-import { formatCountdown, getMillisRemaining } from '@/src/services/time.service';
+import {
+  formatCountdown,
+  getMillisRemaining,
+  isActive,
+} from '@/src/services/time.service';
 import { MathProblem, ChallengeSession } from '@/src/types';
 
 /**
@@ -79,13 +83,31 @@ export default function LockScreen() {
   const [session, setSession] = useState<ChallengeSession | null>(null);
   const [, setCurrentTime] = useState(Date.now());
   const [isProcessing, setIsProcessing] = useState(false);
-  const hasIncremented = useRef(false);
+  const hasInitialized = useRef(false);
+  const didRecordBlock = useRef(false);
+  const didUnlock = useRef(false);
+  const didAwardTimeSaved = useRef(false);
 
   // Find the app being challenged
   const app = useMemo(() => apps.find((a) => a.id === appId), [apps, appId]);
 
   /**
-   * Initialize: increment block count, load session, generate problem
+   * Award estimated time saved (3 min) once per block when the user
+   * resists opening the app (walks away or gets stopped by cooldown).
+   */
+  const awardTimeSavedIfResisted = async () => {
+    if (
+      didRecordBlock.current &&
+      !didUnlock.current &&
+      !didAwardTimeSaved.current
+    ) {
+      didAwardTimeSaved.current = true;
+      await addTimeSaved(3);
+    }
+  };
+
+  /**
+   * Initialize: load session, record block if newly intercepted, generate problem
    * 
    * Note: We use appId (string) as the dependency instead of app (object)
    * because the app object reference changes when the store updates
@@ -93,28 +115,35 @@ export default function LockScreen() {
    */
   useEffect(() => {
     const init = async () => {
-      if (!app) return;
+      if (!app || hasInitialized.current) return;
+      hasInitialized.current = true;
 
-      // Only increment once per screen mount
-      if (!hasIncremented.current) {
-        hasIncremented.current = true;
+      // Load session state (auto-clears expired cooldowns)
+      const existingSession = await getSession(app.id);
+      setSession(existingSession);
+
+      const alreadyInCooldown =
+        !!existingSession?.cooldownUntil &&
+        existingSession.cooldownUntil > Date.now();
+      const alreadyUnlocked = isActive(app.unlockUntil);
+
+      // Only count a new block when the app wasn't already unlocked or mid-cooldown
+      if (!alreadyInCooldown && !alreadyUnlocked) {
+        didRecordBlock.current = true;
         await incrementBlockCount(app.id);
         await incrementBlocks();
       }
 
-      // Load session state
-      const existingSession = await getSession(app.id);
-      setSession(existingSession);
-
-      // If not in cooldown, generate a problem
-      const inCooldown =
-        existingSession?.cooldownUntil &&
-        existingSession.cooldownUntil > Date.now();
-      if (!inCooldown) {
+      if (!alreadyInCooldown) {
         setProblem(generateMathProblem(settings.difficulty));
       }
     };
     init();
+
+    return () => {
+      // If screen unmounts (e.g. hardware back) without unlocking, credit time saved
+      void awardTimeSavedIfResisted();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appId]);
 
@@ -161,12 +190,12 @@ export default function LockScreen() {
     const isCorrect = validateAnswer(userAnswer, problem.answer);
 
     if (isCorrect) {
-      // CORRECT ANSWER
+      // CORRECT ANSWER — user chose to proceed into the app
+      didUnlock.current = true;
       setFeedback({ type: 'success', message: pickMessage(SUCCESS_MESSAGES) });
 
       // Update stats
       await incrementSuccessfulUnlocks();
-      await addTimeSaved(3); // Estimate 3 minutes saved per block
 
       // Unlock the app
       await unlockApp(app.id, settings.unlockDuration);
@@ -193,7 +222,8 @@ export default function LockScreen() {
         updatedSession.cooldownUntil &&
         updatedSession.cooldownUntil > Date.now()
       ) {
-        // Enter cooldown mode
+        // Enter cooldown mode — block succeeded in deterring immediate access
+        await awardTimeSavedIfResisted();
         setFeedback({
           type: 'error',
           message: pickMessage(COOLDOWN_MESSAGES),
@@ -215,9 +245,10 @@ export default function LockScreen() {
   };
 
   /**
-   * Exit lock screen (for testing - real usage would need to unlock)
+   * Exit lock screen without unlocking — user chose not to open the app
    */
-  const handleExit = () => {
+  const handleExit = async () => {
+    await awardTimeSavedIfResisted();
     router.back();
   };
 

@@ -1,11 +1,14 @@
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { LogBox } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { useIconFonts } from "@/src/hooks/use-icon-fonts";
+import { useSettingsStore } from "@/src/stores/settings.store";
+import { useAppsStore } from "@/src/stores/apps.store";
+import { useStatisticsStore } from "@/src/stores/statistics.store";
 
 
 // Disable logbox errors etc so that users can see the app
@@ -20,16 +23,35 @@ SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const [loaded, error] = useIconFonts();
+  const [storesHydrated, setStoresHydrated] = useState(false);
 
   useEffect(() => {
-    if (loaded || error) {
+    const hydrateStores = async () => {
+      try {
+        await Promise.all([
+          useSettingsStore.getState().loadSettings(),
+          useAppsStore.getState().loadApps(),
+          useStatisticsStore.getState().loadStats(),
+        ]);
+        await useStatisticsStore.getState().checkAndResetDaily();
+      } finally {
+        setStoresHydrated(true);
+      }
+    };
+    hydrateStores();
+  }, []);
+
+  const isReady = (loaded || !!error) && storesHydrated;
+
+  useEffect(() => {
+    if (isReady) {
       SplashScreen.hideAsync();
     }
-  }, [loaded, error]);
+  }, [isReady]);
 
   // If the CDN is unreachable we fall through on error rather than wedging
   // the app — icons will tofu, but the app still boots.
-  if (!loaded && !error) return null;
+  if (!isReady) return null;
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>

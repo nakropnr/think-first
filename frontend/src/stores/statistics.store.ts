@@ -10,6 +10,7 @@
 import { create } from 'zustand';
 import { Statistics } from '@/src/types';
 import { StorageService } from '@/src/services/storage.service';
+import { getLocalDateString } from '@/src/services/time.service';
 
 interface StatisticsState {
   stats: Statistics;
@@ -39,7 +40,7 @@ export const useStatisticsStore = create<StatisticsState>((set, get) => ({
     successfulUnlocks: 0,
     failedAttempts: 0,
     timeSavedMinutes: 0,
-    lastResetDate: new Date().toISOString().split('T')[0],
+    lastResetDate: getLocalDateString(),
   },
   isLoading: false,
 
@@ -112,7 +113,7 @@ export const useStatisticsStore = create<StatisticsState>((set, get) => ({
    */
   checkAndResetDaily: async () => {
     const currentStats = get().stats;
-    const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
+    const today = getLocalDateString(); // YYYY-MM-DD in local timezone
     
     // If it's a new day, reset daily stats
     if (currentStats.lastResetDate !== today) {
@@ -130,7 +131,7 @@ export const useStatisticsStore = create<StatisticsState>((set, get) => ({
    * Reset all statistics (from settings)
    */
   resetAllStats: async () => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateString();
     const newStats: Statistics = {
       blocksToday: 0,
       totalBlocks: 0,

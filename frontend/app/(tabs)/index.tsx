@@ -80,7 +80,7 @@ export default function HomeScreen() {
       await checkAndResetDaily();
     };
     loadData();
-  }, []);
+  }, [loadStats, loadApps, checkAndResetDaily]);
 
   // Update timers every second
   useEffect(() => {
@@ -89,7 +89,7 @@ export default function HomeScreen() {
       checkAndUpdateTimers();
     }, 1000);
     return () => clearInterval(interval);
-  }, []);
+  }, [checkAndUpdateTimers]);
 
   // Compute derived values
   const protectedApps = useMemo(() => apps.filter((a) => a.isProtected), [apps]);

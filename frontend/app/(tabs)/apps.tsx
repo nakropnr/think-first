@@ -50,7 +50,7 @@ export default function AppsScreen() {
   // Load apps on mount
   useEffect(() => {
     loadApps();
-  }, []);
+  }, [loadApps]);
 
   // Update timers every second
   useEffect(() => {
@@ -59,7 +59,7 @@ export default function AppsScreen() {
       checkAndUpdateTimers();
     }, 1000);
     return () => clearInterval(interval);
-  }, []);
+  }, [checkAndUpdateTimers]);
 
   /**
    * Filter suggested apps that haven't been added yet

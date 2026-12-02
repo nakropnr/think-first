@@ -79,7 +79,7 @@ export default function SettingsScreen() {
 
   useEffect(() => {
     loadSettings();
-  }, []);
+  }, [loadSettings]);
 
   /**
    * Handle option selection based on modal type

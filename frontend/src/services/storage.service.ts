@@ -13,6 +13,7 @@
 import { storage } from '@/src/utils/storage';
 import { ProtectedApp, Settings, Statistics, ChallengeSession } from '@/src/types';
 import { STORAGE_KEYS, DEFAULT_SETTINGS } from '@/src/constants';
+import { getLocalDateString } from './time.service';
 
 /**
  * Generic get function with type safety
@@ -100,7 +101,7 @@ export const StorageService = {
       successfulUnlocks: 0,
       failedAttempts: 0,
       timeSavedMinutes: 0,
-      lastResetDate: new Date().toISOString().split('T')[0], // Today's date
+      lastResetDate: getLocalDateString(), // Today's local date
     };
     return await getItem<Statistics>(STORAGE_KEYS.STATISTICS, defaultStats);
   },

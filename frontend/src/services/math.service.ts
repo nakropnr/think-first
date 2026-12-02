@@ -159,10 +159,10 @@ export function generateMathProblem(difficulty: Difficulty): MathProblem {
  */
 export function validateAnswer(userAnswer: string, correctAnswer: number): boolean {
   const trimmed = userAnswer.trim();
-  if (trimmed === '') return false;
-  
-  const parsed = parseInt(trimmed, 10);
-  if (isNaN(parsed)) return false;
-  
+  if (!/^-?\d+$/.test(trimmed)) return false;
+
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed)) return false;
+
   return parsed === correctAnswer;
 }
