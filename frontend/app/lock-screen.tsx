@@ -23,6 +23,7 @@ import {
   StyleSheet,
   TextInput,
   TouchableOpacity,
+  ScrollView,
   KeyboardAvoidingView,
   Platform,
   BackHandler,
@@ -31,7 +32,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  Colors,
+  ColorPalette,
   Typography,
   Spacing,
   BorderRadius,
@@ -39,10 +40,12 @@ import {
   RETRY_MESSAGES,
   COOLDOWN_MESSAGES,
 } from '@/src/constants';
+import { useTheme } from '@/src/hooks/use-theme';
 import { useAppsStore } from '@/src/stores/apps.store';
 import { useSettingsStore } from '@/src/stores/settings.store';
 import { useStatisticsStore } from '@/src/stores/statistics.store';
 import { generateMathProblem, validateAnswer } from '@/src/services/math.service';
+import { HapticsService } from '@/src/services/haptics.service';
 import {
   getSession,
   recordFailedAttempt,
@@ -53,6 +56,11 @@ import {
   getMillisRemaining,
   isActive,
 } from '@/src/services/time.service';
+import {
+  isNativeModuleAvailable,
+  launchApp,
+  goToHome,
+} from '@/src/services/app-lock.service';
 import { MathProblem, ChallengeSession } from '@/src/types';
 
 /**
@@ -64,7 +72,14 @@ function pickMessage(messages: string[]): string {
 
 export default function LockScreen() {
   const router = useRouter();
-  const { appId } = useLocalSearchParams<{ appId: string }>();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const { appId, targetPackage } = useLocalSearchParams<{
+    appId: string;
+    targetPackage?: string;
+  }>();
+  const isNativeIntercept = Boolean(targetPackage && isNativeModuleAvailable());
   const { apps, unlockApp, incrementBlockCount } = useAppsStore();
   const { settings } = useSettingsStore();
   const {
@@ -83,13 +98,27 @@ export default function LockScreen() {
   const [session, setSession] = useState<ChallengeSession | null>(null);
   const [, setCurrentTime] = useState(Date.now());
   const [isProcessing, setIsProcessing] = useState(false);
-  const hasInitialized = useRef(false);
+  const [isInitialized, setIsInitialized] = useState(false);
   const didRecordBlock = useRef(false);
   const didUnlock = useRef(false);
   const didAwardTimeSaved = useRef(false);
+  const hasExited = useRef(false);
+  const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unlockTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Find the app being challenged
   const app = useMemo(() => apps.find((a) => a.id === appId), [apps, appId]);
+
+  const clearPendingTimeouts = () => {
+    if (retryTimeoutRef.current !== null) {
+      clearTimeout(retryTimeoutRef.current);
+      retryTimeoutRef.current = null;
+    }
+    if (unlockTimeoutRef.current !== null) {
+      clearTimeout(unlockTimeoutRef.current);
+      unlockTimeoutRef.current = null;
+    }
+  };
 
   /**
    * Award estimated time saved (3 min) once per block when the user
@@ -107,69 +136,106 @@ export default function LockScreen() {
   };
 
   /**
-   * Initialize: load session, record block if newly intercepted, generate problem
-   * 
-   * Note: We use appId (string) as the dependency instead of app (object)
-   * because the app object reference changes when the store updates
-   * (e.g., after unlock), which would incorrectly re-trigger this effect.
+   * Initialize: reset per-app challenge state, load session, record block if newly
+   * intercepted, and generate problem.
+   *
+   * Keyed on appId so routing a new app into an already-mounted LockScreen
+   * (e.g. via Android singleTask deep links) cleanly resets refs and timers.
    */
   useEffect(() => {
+    let cancelled = false;
+
+    clearPendingTimeouts();
+    didRecordBlock.current = false;
+    didUnlock.current = false;
+    didAwardTimeSaved.current = false;
+    hasExited.current = false;
+    setIsInitialized(false);
+    setProblem(null);
+    setUserAnswer('');
+    setFeedback({ type: null, message: '' });
+    setSession(null);
+    setIsProcessing(false);
+
     const init = async () => {
-      if (!app || hasInitialized.current) return;
-      hasInitialized.current = true;
+      const targetApp = useAppsStore.getState().apps.find((a) => a.id === appId);
+      if (!targetApp) {
+        if (!cancelled) {
+          setIsInitialized(true);
+        }
+        return;
+      }
 
       // Load session state (auto-clears expired cooldowns)
-      const existingSession = await getSession(app.id);
+      const existingSession = await getSession(targetApp.id);
+      if (cancelled) return;
       setSession(existingSession);
 
       const alreadyInCooldown =
         !!existingSession?.cooldownUntil &&
         existingSession.cooldownUntil > Date.now();
-      const alreadyUnlocked = isActive(app.unlockUntil);
+      const alreadyUnlocked = isActive(targetApp.unlockUntil);
 
       // Only count a new block when the app wasn't already unlocked or mid-cooldown
       if (!alreadyInCooldown && !alreadyUnlocked) {
         didRecordBlock.current = true;
-        await incrementBlockCount(app.id);
+        await incrementBlockCount(targetApp.id);
         await incrementBlocks();
+        if (cancelled) return;
       }
 
       if (!alreadyInCooldown) {
-        setProblem(generateMathProblem(settings.difficulty));
+        setProblem(
+          generateMathProblem(useSettingsStore.getState().settings.difficulty)
+        );
       }
+      setIsInitialized(true);
     };
-    init();
+
+    void init();
 
     return () => {
-      // If screen unmounts (e.g. hardware back) without unlocking, credit time saved
+      cancelled = true;
+      clearPendingTimeouts();
+      // If screen unmounts or switches apps without unlocking, credit time saved
       void awardTimeSavedIfResisted();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appId]);
 
   /**
-   * Update timer every second (for cooldown countdown)
+   * Tick every second only while a cooldown timer is active
    */
+  const hasCooldownTarget = !!session?.cooldownUntil;
   useEffect(() => {
+    if (!hasCooldownTarget) return;
+
+    setCurrentTime(Date.now());
     const interval = setInterval(() => {
       setCurrentTime(Date.now());
     }, 1000);
     return () => clearInterval(interval);
-  }, []);
+  }, [hasCooldownTarget]);
 
   /**
-   * Prevent Android back button from closing the lock screen
-   * (Important - user shouldn't be able to bypass the lock)
+   * Handle Android hardware back press:
+   * - In native interception mode, route to Android Home so the user cannot
+   *   bypass the lock screen back into the blocked app.
+   * - In preview mode, allow normal back navigation to Think First tabs.
    */
   useEffect(() => {
     if (Platform.OS === 'android') {
       const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-        // Allow going back to Think First app tabs (since this is demo mode)
+        if (isNativeIntercept) {
+          void handleExit();
+          return true;
+        }
         return false;
       });
       return () => subscription.remove();
     }
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isNativeIntercept]);
 
   /**
    * Check if user is currently in cooldown
@@ -180,10 +246,46 @@ export default function LockScreen() {
   const inCooldown = cooldownRemaining > 0;
 
   /**
+   * Recover automatically when a cooldown expires while the user stays on-screen:
+   * clear the expired session and generate a fresh math challenge.
+   */
+  useEffect(() => {
+    if (
+      !isInitialized ||
+      !app ||
+      inCooldown ||
+      problem !== null ||
+      didUnlock.current
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const recoverFromCooldown = async () => {
+      const freshSession = await getSession(app.id);
+      if (cancelled) return;
+      setSession(freshSession);
+      setFeedback({ type: null, message: '' });
+      setUserAnswer('');
+      setIsProcessing(false);
+      setProblem(
+        generateMathProblem(useSettingsStore.getState().settings.difficulty)
+      );
+    };
+
+    void recoverFromCooldown();
+    return () => {
+      cancelled = true;
+    };
+  }, [isInitialized, app, inCooldown, problem]);
+
+  /**
    * Handle user submitting an answer
    */
   const handleSubmit = async () => {
-    if (!problem || !app || isProcessing) return;
+    if (!problem || !app || isProcessing || didUnlock.current || inCooldown) {
+      return;
+    }
 
     setIsProcessing(true);
 
@@ -192,6 +294,7 @@ export default function LockScreen() {
     if (isCorrect) {
       // CORRECT ANSWER — user chose to proceed into the app
       didUnlock.current = true;
+      void HapticsService.success(settings.hapticsEnabled);
       setFeedback({ type: 'success', message: pickMessage(SUCCESS_MESSAGES) });
 
       // Update stats
@@ -203,52 +306,89 @@ export default function LockScreen() {
       // Reset session
       await resetSession(app.id);
 
-      // Return to previous screen after brief celebration
-      setTimeout(() => {
-        router.back();
+      // Keep isProcessing=true through celebration so user cannot double-submit.
+      // After celebration, hand off to target app (native mode) or return to tabs.
+      clearPendingTimeouts();
+      unlockTimeoutRef.current = setTimeout(() => {
+        unlockTimeoutRef.current = null;
+        if (!hasExited.current) {
+          hasExited.current = true;
+          if (isNativeIntercept && targetPackage) {
+            void launchApp(targetPackage).then((launched) => {
+              if (router.canGoBack()) {
+                router.back();
+              } else if (launched) {
+                router.replace('/(tabs)');
+              }
+            });
+          } else {
+            router.back();
+          }
+        }
       }, 1500);
-    } else {
-      // WRONG ANSWER
-      const updatedSession = await recordFailedAttempt(
-        app.id,
-        settings.maxAttempts,
-        settings.cooldownDuration
-      );
-      setSession(updatedSession);
-      await incrementFailedAttempts();
-
-      // Check if entered cooldown
-      if (
-        updatedSession.cooldownUntil &&
-        updatedSession.cooldownUntil > Date.now()
-      ) {
-        // Enter cooldown mode — block succeeded in deterring immediate access
-        await awardTimeSavedIfResisted();
-        setFeedback({
-          type: 'error',
-          message: pickMessage(COOLDOWN_MESSAGES),
-        });
-        setProblem(null);
-      } else {
-        // Show retry message and new problem
-        setFeedback({ type: 'error', message: pickMessage(RETRY_MESSAGES) });
-        setTimeout(() => {
-          setProblem(generateMathProblem(settings.difficulty));
-          setUserAnswer('');
-          setFeedback({ type: null, message: '' });
-        }, 1200);
-      }
+      return;
     }
 
-    setUserAnswer('');
-    setIsProcessing(false);
+    // WRONG ANSWER
+    const updatedSession = await recordFailedAttempt(
+      app.id,
+      settings.maxAttempts,
+      settings.cooldownDuration
+    );
+    setSession(updatedSession);
+    await incrementFailedAttempts();
+
+    // Check if entered cooldown
+    if (
+      updatedSession.cooldownUntil &&
+      updatedSession.cooldownUntil > Date.now()
+    ) {
+      // Enter cooldown mode — block succeeded in deterring immediate access
+      void HapticsService.warning(settings.hapticsEnabled);
+      await awardTimeSavedIfResisted();
+      setFeedback({
+        type: 'error',
+        message: pickMessage(COOLDOWN_MESSAGES),
+      });
+      setProblem(null);
+      setUserAnswer('');
+      setIsProcessing(false);
+    } else {
+      // Show retry message and keep input locked until the next problem loads
+      void HapticsService.error(settings.hapticsEnabled);
+      setFeedback({ type: 'error', message: pickMessage(RETRY_MESSAGES) });
+      clearPendingTimeouts();
+      retryTimeoutRef.current = setTimeout(() => {
+        retryTimeoutRef.current = null;
+        setProblem(
+          generateMathProblem(useSettingsStore.getState().settings.difficulty)
+        );
+        setUserAnswer('');
+        setFeedback({ type: null, message: '' });
+        setIsProcessing(false);
+      }, 1200);
+    }
   };
 
   /**
-   * Exit lock screen without unlocking — user chose not to open the app
+   * Exit lock screen without unlocking — user chose not to open the app.
+   * In native interception mode, send the user to Android Home instead of
+   * returning into the blocked app.
    */
   const handleExit = async () => {
+    if (hasExited.current) return;
+    hasExited.current = true;
+    clearPendingTimeouts();
     await awardTimeSavedIfResisted();
+    if (isNativeIntercept) {
+      await goToHome();
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/(tabs)');
+      }
+      return;
+    }
     router.back();
   };
 
@@ -268,17 +408,20 @@ export default function LockScreen() {
   // COOLDOWN SCREEN
   if (inCooldown) {
     return (
-      <SafeAreaView style={styles.container} testID="cooldown-screen">
-        <View style={styles.content}>
-          {/* Exit button (top-right for testing) */}
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']} testID="cooldown-screen">
+        <View style={styles.headerRow}>
           <TouchableOpacity
             onPress={handleExit}
-            style={styles.exitTop}
+            style={styles.exitButtonIcon}
             testID="lock-screen-exit"
           >
-            <MaterialIcons name="close" size={24} color={Colors.textSecondary} />
+            <MaterialIcons name="close" size={24} color={colors.textSecondary} />
           </TouchableOpacity>
-
+        </View>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+        >
           <View style={styles.cooldownIconContainer}>
             <Text style={styles.cooldownEmoji}>🧘</Text>
           </View>
@@ -304,28 +447,42 @@ export default function LockScreen() {
             💡 Use this time to check in with yourself.{'\n'}
             Do you really need this app right now?
           </Text>
-        </View>
+
+          {isNativeIntercept && (
+            <TouchableOpacity
+              style={styles.goHomeButton}
+              onPress={handleExit}
+              testID="cooldown-go-home"
+            >
+              <Text style={styles.goHomeButtonText}>Go to Home Screen</Text>
+            </TouchableOpacity>
+          )}
+        </ScrollView>
       </SafeAreaView>
     );
   }
 
   // MAIN CHALLENGE SCREEN
   return (
-    <SafeAreaView style={styles.container} testID="lock-screen">
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']} testID="lock-screen">
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardView}
       >
-        <View style={styles.content}>
-          {/* Exit button (for testing) */}
+        <View style={styles.headerRow}>
           <TouchableOpacity
             onPress={handleExit}
-            style={styles.exitTop}
+            style={styles.exitButtonIcon}
             testID="lock-screen-exit"
           >
-            <MaterialIcons name="close" size={24} color={Colors.textSecondary} />
+            <MaterialIcons name="close" size={24} color={colors.textSecondary} />
           </TouchableOpacity>
-
+        </View>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
           {/* App Info */}
           <View style={styles.appInfoContainer}>
             <Text style={styles.appIcon}>{app.icon || '📱'}</Text>
@@ -352,7 +509,7 @@ export default function LockScreen() {
                   value={userAnswer}
                   onChangeText={setUserAnswer}
                   placeholder="Your answer"
-                  placeholderTextColor={Colors.textLight}
+                  placeholderTextColor={colors.textLight}
                   keyboardType="number-pad"
                   autoFocus
                   onSubmitEditing={handleSubmit}
@@ -384,7 +541,11 @@ export default function LockScreen() {
                   testID="submit-answer-button"
                 >
                   <Text style={styles.submitButtonText}>
-                    {isProcessing ? 'Checking...' : 'Submit'}
+                    {feedback.type === 'success'
+                      ? 'Unlocked!'
+                      : isProcessing
+                        ? 'Checking...'
+                        : 'Submit'}
                   </Text>
                 </TouchableOpacity>
               </>
@@ -419,241 +580,258 @@ export default function LockScreen() {
               </Text>
             </View>
           )}
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.background,
-  },
-  keyboardView: {
-    flex: 1,
-  },
-  content: {
-    flex: 1,
-    padding: Spacing.xl,
-    justifyContent: 'center',
-  },
-  exitTop: {
-    position: 'absolute',
-    top: Spacing.md,
-    right: Spacing.md,
-    padding: Spacing.sm,
-    zIndex: 10,
-  },
-  errorContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: Spacing.xl,
-  },
-  errorText: {
-    fontSize: Typography.sizes.lg,
-    color: Colors.textSecondary,
-    marginBottom: Spacing.lg,
-  },
-  exitButton: {
-    padding: Spacing.md,
-    paddingHorizontal: Spacing.xl,
-    backgroundColor: Colors.primary,
-    borderRadius: BorderRadius.md,
-  },
-  exitButtonText: {
-    color: Colors.background,
-    fontSize: Typography.sizes.base,
-    fontWeight: Typography.weights.semibold,
-  },
-  // App info
-  appInfoContainer: {
-    alignItems: 'center',
-    marginBottom: Spacing.xl,
-  },
-  appIcon: {
-    fontSize: 64,
-    marginBottom: Spacing.sm,
-  },
-  appName: {
-    fontSize: Typography.sizes['2xl'],
-    fontWeight: Typography.weights.bold,
-    color: Colors.text,
-    marginBottom: Spacing.xs,
-  },
-  thinkFirstText: {
-    fontSize: Typography.sizes.sm,
-    color: Colors.primary,
-    fontWeight: Typography.weights.semibold,
-    letterSpacing: 1,
-  },
-  // Challenge card
-  challengeCard: {
-    backgroundColor: Colors.surface,
-    padding: Spacing.xl,
-    borderRadius: BorderRadius.xl,
-    alignItems: 'center',
-  },
-  challengePrompt: {
-    fontSize: Typography.sizes.base,
-    color: Colors.textSecondary,
-    marginBottom: Spacing.md,
-  },
-  problemText: {
-    fontSize: Typography.sizes['4xl'],
-    fontWeight: Typography.weights.bold,
-    color: Colors.text,
-    marginBottom: Spacing.xl,
-    textAlign: 'center',
-  },
-  answerInput: {
-    width: '100%',
-    backgroundColor: Colors.background,
-    borderWidth: 2,
-    borderColor: Colors.border,
-    borderRadius: BorderRadius.lg,
-    padding: Spacing.md,
-    fontSize: Typography.sizes['2xl'],
-    fontWeight: Typography.weights.semibold,
-    color: Colors.text,
-    textAlign: 'center',
-    marginBottom: Spacing.md,
-  },
-  answerInputSuccess: {
-    borderColor: Colors.success,
-    backgroundColor: Colors.successLight,
-  },
-  answerInputError: {
-    borderColor: Colors.error,
-    backgroundColor: Colors.errorLight,
-  },
-  feedbackText: {
-    fontSize: Typography.sizes.base,
-    fontWeight: Typography.weights.medium,
-    marginBottom: Spacing.md,
-    textAlign: 'center',
-  },
-  feedbackSuccess: {
-    color: Colors.success,
-  },
-  feedbackError: {
-    color: Colors.error,
-  },
-  submitButton: {
-    width: '100%',
-    backgroundColor: Colors.primary,
-    padding: Spacing.md,
-    borderRadius: BorderRadius.lg,
-    alignItems: 'center',
-  },
-  submitButtonDisabled: {
-    backgroundColor: Colors.textLight,
-  },
-  submitButtonText: {
-    color: Colors.background,
-    fontSize: Typography.sizes.lg,
-    fontWeight: Typography.weights.semibold,
-  },
-  // Attempts
-  attemptContainer: {
-    alignItems: 'center',
-    marginTop: Spacing.xl,
-  },
-  attemptText: {
-    fontSize: Typography.sizes.sm,
-    color: Colors.textSecondary,
-    marginBottom: Spacing.sm,
-  },
-  attemptDots: {
-    flexDirection: 'row',
-    gap: Spacing.sm,
-  },
-  attemptDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: Colors.border,
-  },
-  attemptDotFilled: {
-    backgroundColor: Colors.error,
-  },
-  // Difficulty
-  difficultyBadge: {
-    position: 'absolute',
-    bottom: Spacing.xl,
-    alignSelf: 'center',
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.xs,
-    backgroundColor: Colors.primaryLight + '30',
-    borderRadius: BorderRadius.full,
-  },
-  difficultyText: {
-    fontSize: Typography.sizes.xs,
-    color: Colors.primary,
-    fontWeight: Typography.weights.bold,
-    letterSpacing: 1,
-  },
-  // Cooldown
-  cooldownIconContainer: {
-    alignItems: 'center',
-    marginBottom: Spacing.lg,
-  },
-  cooldownEmoji: {
-    fontSize: 80,
-  },
-  cooldownTitle: {
-    fontSize: Typography.sizes['3xl'],
-    fontWeight: Typography.weights.bold,
-    color: Colors.text,
-    textAlign: 'center',
-    marginBottom: Spacing.sm,
-  },
-  cooldownMessage: {
-    fontSize: Typography.sizes.base,
-    color: Colors.textSecondary,
-    textAlign: 'center',
-    marginBottom: Spacing.xl,
-    paddingHorizontal: Spacing.lg,
-  },
-  cooldownTimerContainer: {
-    backgroundColor: Colors.warningLight,
-    padding: Spacing.xl,
-    borderRadius: BorderRadius.xl,
-    alignItems: 'center',
-    marginBottom: Spacing.xl,
-  },
-  cooldownTimerLabel: {
-    fontSize: Typography.sizes.sm,
-    color: Colors.textSecondary,
-    marginBottom: Spacing.sm,
-  },
-  cooldownTimer: {
-    fontSize: Typography.sizes['4xl'],
-    fontWeight: Typography.weights.bold,
-    color: Colors.warning,
-  },
-  cooldownAppInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: Spacing.xl,
-  },
-  cooldownAppIcon: {
-    fontSize: 32,
-    marginRight: Spacing.sm,
-  },
-  cooldownAppName: {
-    fontSize: Typography.sizes.lg,
-    fontWeight: Typography.weights.semibold,
-    color: Colors.text,
-  },
-  cooldownTip: {
-    fontSize: Typography.sizes.sm,
-    color: Colors.textSecondary,
-    textAlign: 'center',
-    fontStyle: 'italic',
-    lineHeight: 22,
-    paddingHorizontal: Spacing.md,
-  },
-});
+const createStyles = (colors: ColorPalette) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    keyboardView: {
+      flex: 1,
+    },
+    headerRow: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      paddingHorizontal: Spacing.md,
+      paddingTop: Spacing.sm,
+    },
+    exitButtonIcon: {
+      padding: Spacing.sm,
+    },
+    scrollContent: {
+      flexGrow: 1,
+      paddingHorizontal: Spacing.xl,
+      paddingBottom: Spacing.xl,
+      justifyContent: 'center',
+    },
+    errorContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: Spacing.xl,
+    },
+    errorText: {
+      fontSize: Typography.sizes.lg,
+      color: colors.textSecondary,
+      marginBottom: Spacing.lg,
+    },
+    exitButton: {
+      padding: Spacing.md,
+      paddingHorizontal: Spacing.xl,
+      backgroundColor: colors.primaryDark,
+      borderRadius: BorderRadius.md,
+    },
+    exitButtonText: {
+      color: colors.onPrimary,
+      fontSize: Typography.sizes.base,
+      fontWeight: Typography.weights.semibold,
+    },
+    // App info
+    appInfoContainer: {
+      alignItems: 'center',
+      marginBottom: Spacing.xl,
+    },
+    appIcon: {
+      fontSize: 64,
+      marginBottom: Spacing.sm,
+    },
+    appName: {
+      fontSize: Typography.sizes['2xl'],
+      fontWeight: Typography.weights.bold,
+      color: colors.text,
+      marginBottom: Spacing.xs,
+    },
+    thinkFirstText: {
+      fontSize: Typography.sizes.sm,
+      color: colors.primary,
+      fontWeight: Typography.weights.semibold,
+      letterSpacing: 1,
+    },
+    // Challenge card
+    challengeCard: {
+      backgroundColor: colors.surface,
+      padding: Spacing.xl,
+      borderRadius: BorderRadius.xl,
+      alignItems: 'center',
+    },
+    challengePrompt: {
+      fontSize: Typography.sizes.base,
+      color: colors.textSecondary,
+      marginBottom: Spacing.md,
+    },
+    problemText: {
+      fontSize: Typography.sizes['4xl'],
+      fontWeight: Typography.weights.bold,
+      color: colors.text,
+      marginBottom: Spacing.xl,
+      textAlign: 'center',
+    },
+    answerInput: {
+      width: '100%',
+      backgroundColor: colors.background,
+      borderWidth: 2,
+      borderColor: colors.border,
+      borderRadius: BorderRadius.lg,
+      padding: Spacing.md,
+      fontSize: Typography.sizes['2xl'],
+      fontWeight: Typography.weights.semibold,
+      color: colors.text,
+      textAlign: 'center',
+      marginBottom: Spacing.md,
+    },
+    answerInputSuccess: {
+      borderColor: colors.success,
+      backgroundColor: colors.successLight,
+    },
+    answerInputError: {
+      borderColor: colors.error,
+      backgroundColor: colors.errorLight,
+    },
+    feedbackText: {
+      fontSize: Typography.sizes.base,
+      fontWeight: Typography.weights.medium,
+      marginBottom: Spacing.md,
+      textAlign: 'center',
+    },
+    feedbackSuccess: {
+      color: colors.success,
+    },
+    feedbackError: {
+      color: colors.error,
+    },
+    submitButton: {
+      width: '100%',
+      backgroundColor: colors.primaryDark,
+      padding: Spacing.md,
+      borderRadius: BorderRadius.lg,
+      alignItems: 'center',
+    },
+    submitButtonDisabled: {
+      backgroundColor: colors.textLight,
+    },
+    submitButtonText: {
+      color: colors.onPrimary,
+      fontSize: Typography.sizes.lg,
+      fontWeight: Typography.weights.semibold,
+    },
+    // Attempts
+    attemptContainer: {
+      alignItems: 'center',
+      marginTop: Spacing.xl,
+    },
+    attemptText: {
+      fontSize: Typography.sizes.sm,
+      color: colors.textSecondary,
+      marginBottom: Spacing.sm,
+    },
+    attemptDots: {
+      flexDirection: 'row',
+      gap: Spacing.sm,
+    },
+    attemptDot: {
+      width: 12,
+      height: 12,
+      borderRadius: 6,
+      backgroundColor: colors.border,
+    },
+    attemptDotFilled: {
+      backgroundColor: colors.error,
+    },
+    // Difficulty
+    difficultyBadge: {
+      marginTop: Spacing.xl,
+      alignSelf: 'center',
+      paddingHorizontal: Spacing.md,
+      paddingVertical: Spacing.xs,
+      backgroundColor: colors.primaryLight + '30',
+      borderRadius: BorderRadius.full,
+    },
+    difficultyText: {
+      fontSize: Typography.sizes.xs,
+      color: colors.primary,
+      fontWeight: Typography.weights.bold,
+      letterSpacing: 1,
+    },
+    // Cooldown
+    cooldownIconContainer: {
+      alignItems: 'center',
+      marginBottom: Spacing.lg,
+    },
+    cooldownEmoji: {
+      fontSize: 80,
+    },
+    cooldownTitle: {
+      fontSize: Typography.sizes['3xl'],
+      fontWeight: Typography.weights.bold,
+      color: colors.text,
+      textAlign: 'center',
+      marginBottom: Spacing.sm,
+    },
+    cooldownMessage: {
+      fontSize: Typography.sizes.base,
+      color: colors.textSecondary,
+      textAlign: 'center',
+      marginBottom: Spacing.xl,
+      paddingHorizontal: Spacing.lg,
+    },
+    cooldownTimerContainer: {
+      backgroundColor: colors.warningLight,
+      padding: Spacing.xl,
+      borderRadius: BorderRadius.xl,
+      alignItems: 'center',
+      marginBottom: Spacing.xl,
+    },
+    cooldownTimerLabel: {
+      fontSize: Typography.sizes.sm,
+      color: colors.textSecondary,
+      marginBottom: Spacing.sm,
+    },
+    cooldownTimer: {
+      fontSize: Typography.sizes['4xl'],
+      fontWeight: Typography.weights.bold,
+      color: colors.warning,
+    },
+    cooldownAppInfo: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: Spacing.xl,
+    },
+    cooldownAppIcon: {
+      fontSize: 32,
+      marginRight: Spacing.sm,
+    },
+    cooldownAppName: {
+      fontSize: Typography.sizes.lg,
+      fontWeight: Typography.weights.semibold,
+      color: colors.text,
+    },
+    cooldownTip: {
+      fontSize: Typography.sizes.sm,
+      color: colors.textSecondary,
+      textAlign: 'center',
+      fontStyle: 'italic',
+      lineHeight: 22,
+      paddingHorizontal: Spacing.md,
+    },
+    goHomeButton: {
+      marginTop: Spacing.xl,
+      backgroundColor: colors.primaryDark,
+      paddingVertical: Spacing.md,
+      paddingHorizontal: Spacing.xl,
+      borderRadius: BorderRadius.lg,
+      alignItems: 'center',
+      alignSelf: 'center',
+    },
+    goHomeButtonText: {
+      color: colors.onPrimary,
+      fontSize: Typography.sizes.base,
+      fontWeight: Typography.weights.semibold,
+    },
+  });

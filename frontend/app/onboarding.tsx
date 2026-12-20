@@ -1,13 +1,8 @@
 /**
- * Onboarding Screen (Milestone 7)
- * 
- * First-time setup wizard shown to new users.
- * Explains the app concept and guides them through initial setup.
- * 
- * Uses a step-based approach with clear progression.
+ * Onboarding Screen (Milestone 7 + Phase 4 theming & haptics)
  */
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -19,8 +14,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { Colors, Typography, Spacing, BorderRadius } from '@/src/constants';
+import { ColorPalette, Typography, Spacing, BorderRadius } from '@/src/constants';
+import { useTheme } from '@/src/hooks/use-theme';
 import { useSettingsStore } from '@/src/stores/settings.store';
+import { HapticsService } from '@/src/services/haptics.service';
 import { Difficulty } from '@/src/types';
 
 const STEPS = ['welcome', 'concept', 'difficulty', 'ready'] as const;
@@ -34,7 +31,10 @@ const DIFFICULTIES: { value: Difficulty; label: string; example: string; emoji: 
 
 export default function OnboardingScreen() {
   const router = useRouter();
-  const { updateDifficulty, completeOnboarding } = useSettingsStore();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const { settings, updateDifficulty, completeOnboarding } = useSettingsStore();
   const [currentStep, setCurrentStep] = useState<Step>('welcome');
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty>('medium');
 
@@ -42,8 +42,8 @@ export default function OnboardingScreen() {
   const progress = ((stepIndex + 1) / STEPS.length) * 100;
 
   const handleNext = async () => {
+    void HapticsService.selection(settings.hapticsEnabled);
     if (currentStep === 'ready') {
-      // Save settings and finish onboarding
       await updateDifficulty(selectedDifficulty);
       await completeOnboarding();
       router.replace('/(tabs)');
@@ -60,19 +60,19 @@ export default function OnboardingScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      {/* Progress Bar */}
-      <View style={styles.progressBarContainer}>
-        <View style={[styles.progressBar, { width: `${progress}%` }]} />
+      {/* Top Bar: Progress Bar + Skip */}
+      <View style={styles.topBar}>
+        <View style={styles.progressBarContainer}>
+          <View style={[styles.progressBar, { width: `${progress}%` }]} />
+        </View>
+        <TouchableOpacity
+          style={styles.skipButton}
+          onPress={handleSkip}
+          testID="onboarding-skip"
+        >
+          <Text style={styles.skipText}>Skip</Text>
+        </TouchableOpacity>
       </View>
-
-      {/* Skip button */}
-      <TouchableOpacity
-        style={styles.skipButton}
-        onPress={handleSkip}
-        testID="onboarding-skip"
-      >
-        <Text style={styles.skipText}>Skip</Text>
-      </TouchableOpacity>
 
       <ScrollView
         style={styles.scrollView}
@@ -88,9 +88,9 @@ export default function OnboardingScreen() {
               Reduce mindless scrolling with a simple math challenge before opening distracting apps.
             </Text>
             <View style={styles.benefitList}>
-              <BenefitItem icon="psychology" text="Build mindful habits" />
-              <BenefitItem icon="schedule" text="Save time daily" />
-              <BenefitItem icon="favorite" text="Feel better about screen time" />
+              <BenefitItem icon="psychology" text="Build mindful habits" colors={colors} styles={styles} />
+              <BenefitItem icon="schedule" text="Save time daily" colors={colors} styles={styles} />
+              <BenefitItem icon="favorite" text="Feel better about screen time" colors={colors} styles={styles} />
             </View>
           </View>
         )}
@@ -105,21 +105,25 @@ export default function OnboardingScreen() {
                 number={1}
                 title="Choose apps to protect"
                 description="Instagram, TikTok, Reddit, or any app you want to think twice about."
+                styles={styles}
               />
               <StepItem
                 number={2}
                 title="Solve a math problem"
                 description="Every time you open a protected app, solve a quick math challenge."
+                styles={styles}
               />
               <StepItem
                 number={3}
                 title="Get a timed unlock"
                 description="Solve correctly and use the app for 10 minutes. Then it locks again."
+                styles={styles}
               />
               <StepItem
                 number={4}
                 title="Build the habit"
-                description="Track blocks, time saved, and build a mindful relationship with your phone."
+                description="Track blocks, streaks, and time saved to build a mindful relationship with your phone."
+                styles={styles}
               />
             </View>
           </View>
@@ -141,7 +145,10 @@ export default function OnboardingScreen() {
                     styles.difficultyCard,
                     selectedDifficulty === diff.value && styles.difficultyCardSelected,
                   ]}
-                  onPress={() => setSelectedDifficulty(diff.value)}
+                  onPress={() => {
+                    void HapticsService.selection(settings.hapticsEnabled);
+                    setSelectedDifficulty(diff.value);
+                  }}
                   testID={`difficulty-${diff.value}`}
                 >
                   <Text style={styles.difficultyEmoji}>{diff.emoji}</Text>
@@ -150,7 +157,7 @@ export default function OnboardingScreen() {
                     <Text style={styles.difficultyExample}>{diff.example}</Text>
                   </View>
                   {selectedDifficulty === diff.value && (
-                    <MaterialIcons name="check-circle" size={28} color={Colors.primary} />
+                    <MaterialIcons name="check-circle" size={28} color={colors.primary} />
                   )}
                 </TouchableOpacity>
               ))}
@@ -167,7 +174,7 @@ export default function OnboardingScreen() {
               Time to add your first app and start building better habits.
             </Text>
             <View style={styles.readyCard}>
-              <MaterialIcons name="lightbulb" size={28} color={Colors.warning} />
+              <MaterialIcons name="lightbulb" size={28} color={colors.warning} />
               <View style={styles.readyTextContainer}>
                 <Text style={styles.readyTitle}>Pro Tip</Text>
                 <Text style={styles.readyText}>
@@ -176,12 +183,12 @@ export default function OnboardingScreen() {
               </View>
             </View>
             <View style={styles.readyCard}>
-              <MaterialIcons name="info" size={28} color={Colors.primary} />
+              <MaterialIcons name="info" size={28} color={colors.primary} />
               <View style={styles.readyTextContainer}>
-                <Text style={styles.readyTitle}>Preview Mode</Text>
+                <Text style={styles.readyTitle}>Preview & Native Mode</Text>
                 <Text style={styles.readyText}>
-                  App auto-blocking requires a native Android build. In preview, use the play button
-                  to test the lock screen manually.
+                  On Android native builds, enable Accessibility Service in Apps to block automatically.
+                  In Web or Expo Go, tap the play button to test the lock screen.
                 </Text>
               </View>
             </View>
@@ -202,7 +209,7 @@ export default function OnboardingScreen() {
           <MaterialIcons
             name={currentStep === 'ready' ? 'rocket-launch' : 'arrow-forward'}
             size={20}
-            color={Colors.background}
+            color={colors.onPrimary}
           />
         </TouchableOpacity>
       </View>
@@ -210,18 +217,38 @@ export default function OnboardingScreen() {
   );
 }
 
-function BenefitItem({ icon, text }: { icon: React.ComponentProps<typeof MaterialIcons>['name']; text: string }) {
+function BenefitItem({
+  icon,
+  text,
+  colors,
+  styles,
+}: {
+  icon: React.ComponentProps<typeof MaterialIcons>['name'];
+  text: string;
+  colors: ColorPalette;
+  styles: ReturnType<typeof createStyles>;
+}) {
   return (
     <View style={styles.benefitItem}>
       <View style={styles.benefitIconWrapper}>
-        <MaterialIcons name={icon} size={20} color={Colors.primary} />
+        <MaterialIcons name={icon} size={20} color={colors.primary} />
       </View>
       <Text style={styles.benefitText}>{text}</Text>
     </View>
   );
 }
 
-function StepItem({ number, title, description }: { number: number; title: string; description: string }) {
+function StepItem({
+  number,
+  title,
+  description,
+  styles,
+}: {
+  number: number;
+  title: string;
+  description: string;
+  styles: ReturnType<typeof createStyles>;
+}) {
   return (
     <View style={styles.stepItem}>
       <View style={styles.stepNumber}>
@@ -235,209 +262,208 @@ function StepItem({ number, title, description }: { number: number; title: strin
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.background,
-  },
-  progressBarContainer: {
-    height: 4,
-    backgroundColor: Colors.surfaceDark,
-    marginHorizontal: Spacing.md,
-    marginTop: Spacing.sm,
-    borderRadius: 2,
-    overflow: 'hidden',
-  },
-  progressBar: {
-    height: '100%',
-    backgroundColor: Colors.primary,
-  },
-  skipButton: {
-    position: 'absolute',
-    top: Spacing.md,
-    right: Spacing.md,
-    padding: Spacing.sm,
-    zIndex: 10,
-  },
-  skipText: {
-    fontSize: Typography.sizes.base,
-    color: Colors.textSecondary,
-    fontWeight: Typography.weights.semibold,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: Spacing.xl,
-    paddingBottom: Spacing['2xl'],
-  },
-  stepContainer: {
-    alignItems: 'center',
-    paddingTop: Spacing.xl,
-  },
-  emoji: {
-    fontSize: 72,
-    marginBottom: Spacing.lg,
-  },
-  title: {
-    fontSize: Typography.sizes['3xl'],
-    fontWeight: Typography.weights.bold,
-    color: Colors.text,
-    textAlign: 'center',
-    marginBottom: Spacing.md,
-  },
-  subtitle: {
-    fontSize: Typography.sizes.base,
-    color: Colors.textSecondary,
-    textAlign: 'center',
-    lineHeight: 24,
-    marginBottom: Spacing.xl,
-    paddingHorizontal: Spacing.md,
-  },
-  // Welcome step
-  benefitList: {
-    width: '100%',
-    gap: Spacing.md,
-  },
-  benefitItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.surface,
-    padding: Spacing.md,
-    borderRadius: BorderRadius.lg,
-    gap: Spacing.md,
-  },
-  benefitIconWrapper: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: Colors.primaryLight + '30',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  benefitText: {
-    fontSize: Typography.sizes.base,
-    color: Colors.text,
-    fontWeight: Typography.weights.medium,
-    flex: 1,
-  },
-  // Concept step
-  stepList: {
-    width: '100%',
-    gap: Spacing.md,
-  },
-  stepItem: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: Spacing.md,
-  },
-  stepNumber: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: Colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  stepNumberText: {
-    color: Colors.background,
-    fontWeight: Typography.weights.bold,
-    fontSize: Typography.sizes.base,
-  },
-  stepItemContent: {
-    flex: 1,
-    paddingTop: 4,
-  },
-  stepItemTitle: {
-    fontSize: Typography.sizes.base,
-    fontWeight: Typography.weights.semibold,
-    color: Colors.text,
-    marginBottom: 4,
-  },
-  stepItemDescription: {
-    fontSize: Typography.sizes.sm,
-    color: Colors.textSecondary,
-    lineHeight: 20,
-  },
-  // Difficulty step
-  difficultyList: {
-    width: '100%',
-    gap: Spacing.md,
-  },
-  difficultyCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.surface,
-    padding: Spacing.lg,
-    borderRadius: BorderRadius.lg,
-    gap: Spacing.md,
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  difficultyCardSelected: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primaryLight + '20',
-  },
-  difficultyEmoji: {
-    fontSize: 36,
-  },
-  difficultyInfo: {
-    flex: 1,
-  },
-  difficultyLabel: {
-    fontSize: Typography.sizes.lg,
-    fontWeight: Typography.weights.bold,
-    color: Colors.text,
-    marginBottom: 2,
-  },
-  difficultyExample: {
-    fontSize: Typography.sizes.sm,
-    color: Colors.textSecondary,
-    fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }),
-  } as any,
-  // Ready step
-  readyCard: {
-    flexDirection: 'row',
-    backgroundColor: Colors.surface,
-    padding: Spacing.md,
-    borderRadius: BorderRadius.lg,
-    gap: Spacing.md,
-    marginBottom: Spacing.sm,
-    alignItems: 'flex-start',
-  },
-  readyTextContainer: {
-    flex: 1,
-  },
-  readyTitle: {
-    fontSize: Typography.sizes.base,
-    fontWeight: Typography.weights.semibold,
-    color: Colors.text,
-    marginBottom: 2,
-  },
-  readyText: {
-    fontSize: Typography.sizes.sm,
-    color: Colors.textSecondary,
-    lineHeight: 20,
-  },
-  // Bottom bar
-  bottomBar: {
-    padding: Spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
-    backgroundColor: Colors.background,
-  },
-  nextButton: {
-    flexDirection: 'row',
-    backgroundColor: Colors.primary,
-    padding: Spacing.md,
-    borderRadius: BorderRadius.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.sm,
-  },
-  nextButtonText: {
-    fontSize: Typography.sizes.lg,
-    fontWeight: Typography.weights.semibold,
-    color: Colors.background,
-  },
-});
+const createStyles = (colors: ColorPalette) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    topBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: Spacing.md,
+      paddingTop: Spacing.sm,
+      gap: Spacing.md,
+    },
+    progressBarContainer: {
+      flex: 1,
+      height: 4,
+      backgroundColor: colors.surfaceDark,
+      borderRadius: 2,
+      overflow: 'hidden',
+    },
+    progressBar: {
+      height: '100%',
+      backgroundColor: colors.primary,
+    },
+    skipButton: {
+      paddingVertical: Spacing.xs,
+      paddingHorizontal: Spacing.sm,
+    },
+    skipText: {
+      fontSize: Typography.sizes.base,
+      color: colors.textSecondary,
+      fontWeight: Typography.weights.semibold,
+    },
+    scrollView: {
+      flex: 1,
+    },
+    scrollContent: {
+      padding: Spacing.xl,
+      paddingBottom: Spacing['2xl'],
+    },
+    stepContainer: {
+      alignItems: 'center',
+      paddingTop: Spacing.xl,
+    },
+    emoji: {
+      fontSize: 72,
+      marginBottom: Spacing.lg,
+    },
+    title: {
+      fontSize: Typography.sizes['3xl'],
+      fontWeight: Typography.weights.bold,
+      color: colors.text,
+      textAlign: 'center',
+      marginBottom: Spacing.md,
+    },
+    subtitle: {
+      fontSize: Typography.sizes.base,
+      color: colors.textSecondary,
+      textAlign: 'center',
+      lineHeight: 24,
+      marginBottom: Spacing.xl,
+      paddingHorizontal: Spacing.md,
+    },
+    benefitList: {
+      width: '100%',
+      gap: Spacing.md,
+    },
+    benefitItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      padding: Spacing.md,
+      borderRadius: BorderRadius.lg,
+      gap: Spacing.md,
+    },
+    benefitIconWrapper: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: colors.primaryLight + '30',
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    benefitText: {
+      fontSize: Typography.sizes.base,
+      color: colors.text,
+      fontWeight: Typography.weights.medium,
+      flex: 1,
+    },
+    stepList: {
+      width: '100%',
+      gap: Spacing.md,
+    },
+    stepItem: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: Spacing.md,
+    },
+    stepNumber: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: colors.primaryDark,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    stepNumberText: {
+      color: colors.onPrimary,
+      fontWeight: Typography.weights.bold,
+      fontSize: Typography.sizes.base,
+    },
+    stepItemContent: {
+      flex: 1,
+      paddingTop: 4,
+    },
+    stepItemTitle: {
+      fontSize: Typography.sizes.base,
+      fontWeight: Typography.weights.semibold,
+      color: colors.text,
+      marginBottom: 4,
+    },
+    stepItemDescription: {
+      fontSize: Typography.sizes.sm,
+      color: colors.textSecondary,
+      lineHeight: 20,
+    },
+    difficultyList: {
+      width: '100%',
+      gap: Spacing.md,
+    },
+    difficultyCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      padding: Spacing.lg,
+      borderRadius: BorderRadius.lg,
+      gap: Spacing.md,
+      borderWidth: 2,
+      borderColor: 'transparent',
+    },
+    difficultyCardSelected: {
+      borderColor: colors.primary,
+      backgroundColor: colors.primaryLight + '25',
+    },
+    difficultyEmoji: {
+      fontSize: 36,
+    },
+    difficultyInfo: {
+      flex: 1,
+    },
+    difficultyLabel: {
+      fontSize: Typography.sizes.lg,
+      fontWeight: Typography.weights.bold,
+      color: colors.text,
+      marginBottom: 2,
+    },
+    difficultyExample: {
+      fontSize: Typography.sizes.sm,
+      color: colors.textSecondary,
+      fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }),
+    } as any,
+    readyCard: {
+      flexDirection: 'row',
+      backgroundColor: colors.surface,
+      padding: Spacing.md,
+      borderRadius: BorderRadius.lg,
+      gap: Spacing.md,
+      marginBottom: Spacing.sm,
+      alignItems: 'flex-start',
+    },
+    readyTextContainer: {
+      flex: 1,
+    },
+    readyTitle: {
+      fontSize: Typography.sizes.base,
+      fontWeight: Typography.weights.semibold,
+      color: colors.text,
+      marginBottom: 2,
+    },
+    readyText: {
+      fontSize: Typography.sizes.sm,
+      color: colors.textSecondary,
+      lineHeight: 20,
+    },
+    bottomBar: {
+      padding: Spacing.md,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+      backgroundColor: colors.background,
+    },
+    nextButton: {
+      flexDirection: 'row',
+      backgroundColor: colors.primaryDark,
+      padding: Spacing.md,
+      borderRadius: BorderRadius.lg,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: Spacing.sm,
+    },
+    nextButtonText: {
+      fontSize: Typography.sizes.lg,
+      fontWeight: Typography.weights.semibold,
+      color: colors.onPrimary,
+    },
+  });

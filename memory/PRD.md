@@ -3,7 +3,7 @@
 ## Product Vision
 A React Native mobile app that reduces mindless social media usage by introducing intentional friction through math challenges before accessing distracting apps.
 
-## Status: ✅ ALL 7 MILESTONES COMPLETE (MVP READY)
+## Status: ✅ ALL 7 MILESTONES IMPLEMENTED (WEB/EXPO GO VERIFIED · ANDROID NATIVE DEVICE TEST PENDING)
 
 ---
 
@@ -28,7 +28,7 @@ The goal is not to permanently block apps, but to make users ask: "Do I really n
 - **State Management**: Zustand (lightweight, TypeScript-first)
 - **Storage**: AsyncStorage (via @/src/utils/storage wrapper)
 - **Icons**: @expo/vector-icons (MaterialIcons)
-- **App Detection**: react-native-app-lock (Milestone 5 - requires native build)
+- **App Detection**: Local Expo Module (`frontend/modules/think-first-lock/`) with Kotlin `AccessibilityService` + Expo Config Plugin (Milestone 5 — Android-first, requires dev/native build)
 
 ### Architecture
 - **Pattern**: MVVM (Model-View-ViewModel)
@@ -78,14 +78,15 @@ The goal is not to permanently block apps, but to make users ask: "Do I really n
 - Persistent timers across app restarts
 - Independent timer per app (unlock Instagram ≠ unlock TikTok)
 
-### Milestone 5: App Detection (Native Integration Stub)
-- Service layer scaffolded (`app-lock.service.ts`)
-- Documented requirements for native build:
-  - AccessibilityService for app launch detection
-  - SYSTEM_ALERT_WINDOW for overlay
-  - QUERY_ALL_PACKAGES for installed apps
-- Preview mode uses manual "Test Lock" button
-- Full integration requires Emergent Publish → Android build
+### Milestone 5: App Detection (Local Expo Module + Config Plugin Implemented)
+- Local Kotlin Expo Module (`frontend/modules/think-first-lock/`) autolinked automatically:
+  - `ThinkFirstAccessibilityService` (`TYPE_WINDOW_STATE_CHANGED` package name only, `canRetrieveWindowContent="false"`, loop guards for self/SystemUI/Settings/launcher/IME)
+  - `LockRuleStore` synchronous `SharedPreferences` rule store (`<5ms` check when JS sleeps)
+  - `ThinkFirstLockModule` exposing permissions, rule sync, launchable installed apps (`<queries>` launcher intent), `launchApp`, and `goToHome`
+- Expo Config Plugin (`frontend/plugins/withThinkFirstLock.js`) registered in `frontend/app.json` (`<queries>` launcher intent + `MainActivity` `launchMode="singleTask"`)
+- Prominent in-app Accessibility disclosure modal (`AccessibilityDisclosureModal`) + Apps/Settings permission banners + installed-apps picker
+- Safe Web / iOS / Expo Go fallback preserved (`▶️ Test Lock` button continues working without native modules)
+- Requires Android SDK / dev build (`npx expo run:android`) for physical/emulator end-to-end testing
 
 ### Milestone 6: Motivational Dashboard
 - Time-based greeting (morning/afternoon/evening/late night)
@@ -229,22 +230,20 @@ frontend/
 - Auto-launching the target app after unlock
 - Full offline functionality on device
 
-### Deployment Path
-1. Click **Publish** in Emergent (top right)
-2. Deploy the app
-3. Generate Android build
-4. User grants Accessibility Service permission
-5. User grants "Draw over other apps" permission
-6. App detection begins working automatically
+### Native Build & Verification Path (Android)
+1. Implement local Expo Module (`frontend/modules/think-first-lock/`) + Config Plugin in `frontend/app.json`
+2. Build and install on emulator or physical Android device (`npx expo run:android`)
+3. User reviews prominent disclosure and grants Accessibility Service permission
+4. App detection intercepts protected package launches natively via `SharedPreferences` sync
 
 ---
 
 ## Design Decisions Explained
 
-### Why React Native (not Kotlin)?
-- Environment supports Expo/React Native, not native Android/Kotlin
-- User approved hybrid approach with `react-native-app-lock` for M5
-- Cross-platform bonus (works on iOS via Screen Time API)
+### Why React Native + Local Expo Module (Android-first)?
+- Expo/React Native enables fast UI iteration and Web preview
+- A local Expo Module in Kotlin handles background `AccessibilityService` interception natively without relying on unmaintained third-party RN wrappers
+- v1 targets Android first (iOS `FamilyControls` system shields do not support embedding custom interactive math keyboards)
 
 ### Why Zustand (not Redux)?
 - Simpler API for a solo learning project

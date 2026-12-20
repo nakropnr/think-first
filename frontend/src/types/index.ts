@@ -36,6 +36,20 @@ export interface ProtectedApp {
 export type Difficulty = 'easy' | 'medium' | 'hard';
 
 /**
+ * UI theme preference
+ */
+export type ThemeMode = 'light' | 'dark' | 'system';
+
+/**
+ * Optional daily protection schedule window (minutes since local midnight)
+ */
+export interface ProtectionSchedule {
+  enabled: boolean;
+  startMinutes: number; // 0..1439 (e.g. 540 = 09:00)
+  endMinutes: number;   // 0..1439 (e.g. 1020 = 17:00)
+}
+
+/**
  * Application settings configured by the user
  * 
  * @property difficulty - Math problem difficulty level
@@ -43,6 +57,9 @@ export type Difficulty = 'easy' | 'medium' | 'hard';
  * @property maxAttempts - Number of wrong answers before cooldown
  * @property cooldownDuration - How long (in minutes) to wait after max attempts
  * @property isFirstLaunch - Whether the user has completed onboarding
+ * @property hapticsEnabled - Whether tactile feedback is enabled
+ * @property theme - Light, dark, or system color scheme
+ * @property schedule - Optional scheduled protection window
  */
 export interface Settings {
   difficulty: Difficulty;
@@ -50,6 +67,9 @@ export interface Settings {
   maxAttempts: number;
   cooldownDuration: number; // minutes
   isFirstLaunch: boolean;
+  hapticsEnabled: boolean;
+  theme: ThemeMode;
+  schedule: ProtectionSchedule;
 }
 
 /**
@@ -71,6 +91,15 @@ export interface ChallengeSession {
 }
 
 /**
+ * Per-day activity entry for weekly chart and streak calculation
+ */
+export interface DailyStatEntry {
+  date: string; // Local YYYY-MM-DD
+  blocks: number;
+  timeSavedMinutes: number;
+}
+
+/**
  * User statistics for motivational dashboard
  * 
  * @property blocksToday - Number of times user was shown lock screen today
@@ -78,7 +107,10 @@ export interface ChallengeSession {
  * @property successfulUnlocks - Times user solved the challenge correctly
  * @property failedAttempts - Times user answered incorrectly
  * @property timeSavedMinutes - Estimated minutes saved from blocking
- * @property lastResetDate - ISO date string of last daily reset
+ * @property lastResetDate - Local YYYY-MM-DD date string of last daily reset
+ * @property currentStreak - Consecutive local days with at least 1 block
+ * @property bestStreak - Highest achieved daily streak
+ * @property dailyHistory - Rolling recent daily activity entries
  */
 export interface Statistics {
   blocksToday: number;
@@ -86,7 +118,10 @@ export interface Statistics {
   successfulUnlocks: number;
   failedAttempts: number;
   timeSavedMinutes: number;
-  lastResetDate: string; // ISO date string
+  lastResetDate: string; // Local YYYY-MM-DD
+  currentStreak: number;
+  bestStreak: number;
+  dailyHistory: DailyStatEntry[];
 }
 
 /**
@@ -110,4 +145,22 @@ export interface SuggestedApp {
   name: string;
   packageName: string;
   icon: string; // Emoji or icon name for now
+}
+
+/**
+ * Native Android app-lock permission status
+ */
+export interface AppLockPermissions {
+  accessibilityEnabled: boolean;
+  overlayPermissionGranted: boolean;
+  canDetectApps: boolean;
+  isNativeSupported: boolean;
+}
+
+/**
+ * User-launchable app installed on the Android device
+ */
+export interface InstalledApp {
+  name: string;
+  packageName: string;
 }

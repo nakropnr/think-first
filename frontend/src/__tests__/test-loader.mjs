@@ -42,6 +42,20 @@ registerHooks({
       };
     }
 
+    if (specifier === 'react-native') {
+      return {
+        shortCircuit: true,
+        url: pathToFileURL(path.join(testsDir, 'mocks', 'react-native.mjs')).href,
+      };
+    }
+
+    if (specifier === 'expo') {
+      return {
+        shortCircuit: true,
+        url: pathToFileURL(path.join(testsDir, 'mocks', 'expo.mjs')).href,
+      };
+    }
+
     if (specifier.startsWith('@/')) {
       const targetPath = path.join(frontendRoot, specifier.slice(2));
       const resolved = resolveWithExtensions(targetPath);

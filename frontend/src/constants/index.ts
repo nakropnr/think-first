@@ -5,15 +5,15 @@
  * This makes it easy to maintain consistent styling and behavior.
  */
 
-import { SuggestedApp } from '@/src/types';
+import { Settings, SuggestedApp } from '@/src/types';
 
 /**
- * Color Palette - Motivational & Encouraging Theme
+ * Light Color Palette - Motivational & Encouraging Theme
  * 
  * We use warm, positive colors to create an encouraging atmosphere
  * rather than harsh, restrictive colors that feel punishing.
  */
-export const Colors = {
+export const LightColors = {
   // Primary Colors
   primary: '#6366F1',      // Indigo - Calm and focused
   primaryDark: '#4F46E5',  // Darker indigo for pressed states
@@ -47,7 +47,47 @@ export const Colors = {
   
   // Special
   overlay: 'rgba(0, 0, 0, 0.5)', // Semi-transparent overlay
+  onPrimary: '#FFFFFF',          // High-contrast text/icons placed on solid primary/error fills
 };
+
+/**
+ * Dark Color Palette - Calm midnight slate & indigo
+ */
+export const DarkColors: typeof LightColors = {
+  primary: '#818CF8',
+  primaryDark: '#6366F1',
+  primaryLight: '#4F46E5',
+
+  success: '#34D399',
+  successLight: '#064E3B',
+
+  warning: '#FBBF24',
+  warningLight: '#451A03',
+
+  error: '#F87171',
+  errorLight: '#450A0A',
+
+  background: '#0F172A',
+  surface: '#1E293B',
+  surfaceDark: '#334155',
+
+  text: '#F8FAFC',
+  textSecondary: '#94A3B8',
+  textLight: '#64748B',
+
+  border: '#334155',
+  divider: '#273449',
+
+  overlay: 'rgba(0, 0, 0, 0.72)',
+  onPrimary: '#FFFFFF',
+};
+
+export type ColorPalette = typeof LightColors;
+
+/**
+ * Default light palette alias (kept for backwards compatibility)
+ */
+export const Colors: ColorPalette = LightColors;
 
 /**
  * Typography sizes following 8pt grid system
@@ -99,12 +139,19 @@ export const BorderRadius = {
 /**
  * Default settings values
  */
-export const DEFAULT_SETTINGS = {
-  difficulty: 'medium' as const,
+export const DEFAULT_SETTINGS: Settings = {
+  difficulty: 'medium',
   unlockDuration: 10, // minutes
   maxAttempts: 3,
   cooldownDuration: 5, // minutes
   isFirstLaunch: true,
+  hapticsEnabled: true,
+  theme: 'light',
+  schedule: {
+    enabled: false,
+    startMinutes: 9 * 60,  // 9:00 AM
+    endMinutes: 17 * 60,   // 5:00 PM
+  },
 };
 
 /**
@@ -187,7 +234,7 @@ export const RETRY_MESSAGES = [
  * Cooldown messages shown when user hits max attempts
  */
 export const COOLDOWN_MESSAGES = [
-  "Let's take a 5-minute break 🧘",
+  "Let's take a mindful break 🧘",
   "Time for a quick breather! 🌬️",
   "Stepping away is okay! ☕",
   "Maybe you don't need this app right now? 🤷",
@@ -195,7 +242,7 @@ export const COOLDOWN_MESSAGES = [
 ];
 
 /**
- * Storage keys for MMKV persistence
+ * Storage keys for persistent local storage
  */
 export const STORAGE_KEYS = {
   PROTECTED_APPS: 'protected_apps',

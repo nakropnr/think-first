@@ -49,11 +49,13 @@ export async function recordFailedAttempt(
 ): Promise<ChallengeSession> {
   const now = Date.now();
   const existing = await getSession(appId);
-  const priorAttempts =
-    existing?.cooldownUntil && existing.cooldownUntil <= now
-      ? 0
-      : existing?.attempts || 0;
-  const attempts = priorAttempts + 1;
+
+  // Do not extend or overwrite an already-active cooldown
+  if (existing?.cooldownUntil && existing.cooldownUntil > now) {
+    return existing;
+  }
+
+  const attempts = (existing?.attempts || 0) + 1;
 
   const session: ChallengeSession = {
     appId,
@@ -62,7 +64,7 @@ export async function recordFailedAttempt(
     cooldownUntil:
       attempts >= maxAttempts
         ? now + cooldownMinutes * 60 * 1000
-        : existing?.cooldownUntil || null,
+        : null,
     lastAttempt: now,
   };
 

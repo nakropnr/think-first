@@ -1,0 +1,4 @@
+<resources>
+  <string name="think_first_accessibility_label">Think First App Blocker</string>
+  <string name="think_first_accessibility_description">Detects when a user-selected distracting app opens (package name only) to show the Think First math challenge. No screen text, passwords, or personal data are read or transmitted.</string>
+</resources>

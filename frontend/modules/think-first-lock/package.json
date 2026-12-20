@@ -1,0 +1,7 @@
+{
+  "name": "think-first-lock",
+  "version": "1.0.0",
+  "description": "Local Expo Module for Android app-launch interception in Think First",
+  "main": "index.ts",
+  "private": true
+}

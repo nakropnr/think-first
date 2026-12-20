@@ -11,6 +11,7 @@
  */
 
 import { storage } from '@/src/utils/storage';
+import type { StorageItemValue } from '@/src/utils/storage/storage-base';
 import { ProtectedApp, Settings, Statistics, ChallengeSession } from '@/src/types';
 import { STORAGE_KEYS, DEFAULT_SETTINGS } from '@/src/constants';
 import { getLocalDateString } from './time.service';
@@ -22,7 +23,7 @@ import { getLocalDateString } from './time.service';
  * @param defaultValue - Value to return if key doesn't exist
  * @returns Parsed value or default
  */
-async function getItem<T>(key: string, defaultValue: T): Promise<T> {
+async function getItem<T extends StorageItemValue>(key: string, defaultValue: T): Promise<T> {
   try {
     const value = await storage.getItem(key, null);
     if (value !== null) {
@@ -41,9 +42,9 @@ async function getItem<T>(key: string, defaultValue: T): Promise<T> {
  * @param key - Storage key
  * @param value - Value to store (will be JSON stringified automatically)
  */
-async function setItem<T>(key: string, value: T): Promise<void> {
+async function setItem<T extends StorageItemValue>(key: string, value: T): Promise<void> {
   try {
-    await storage.setItem(key, value as any);
+    await storage.setItem(key, value);
   } catch (error) {
     console.error(`Error writing ${key} to storage:`, error);
   }
@@ -82,9 +83,27 @@ export const StorageService = {
 
   /**
    * Settings
+   * Merges stored fields with DEFAULT_SETTINGS so schema additions
+   * always receive valid defaults and the shared constant is never mutated.
    */
   getSettings: async (): Promise<Settings> => {
-    return await getItem<Settings>(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS);
+    const stored = await getItem<Partial<Settings> | null>(STORAGE_KEYS.SETTINGS, null);
+    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+      return {
+        ...DEFAULT_SETTINGS,
+        ...stored,
+        schedule: {
+          ...DEFAULT_SETTINGS.schedule,
+          ...(stored.schedule && typeof stored.schedule === 'object'
+            ? stored.schedule
+            : {}),
+        },
+      };
+    }
+    return {
+      ...DEFAULT_SETTINGS,
+      schedule: { ...DEFAULT_SETTINGS.schedule },
+    };
   },
 
   setSettings: async (settings: Settings): Promise<void> => {
@@ -93,6 +112,7 @@ export const StorageService = {
 
   /**
    * Statistics
+   * Merges stored fields with defaults for safe schema evolution.
    */
   getStatistics: async (): Promise<Statistics> => {
     const defaultStats: Statistics = {
@@ -102,8 +122,19 @@ export const StorageService = {
       failedAttempts: 0,
       timeSavedMinutes: 0,
       lastResetDate: getLocalDateString(), // Today's local date
+      currentStreak: 0,
+      bestStreak: 0,
+      dailyHistory: [],
     };
-    return await getItem<Statistics>(STORAGE_KEYS.STATISTICS, defaultStats);
+    const stored = await getItem<Partial<Statistics> | null>(STORAGE_KEYS.STATISTICS, null);
+    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+      return {
+        ...defaultStats,
+        ...stored,
+        dailyHistory: Array.isArray(stored.dailyHistory) ? stored.dailyHistory : [],
+      };
+    }
+    return defaultStats;
   },
 
   setStatistics: async (stats: Statistics): Promise<void> => {
@@ -129,18 +160,5 @@ export const StorageService = {
     await removeItem(STORAGE_KEYS.SETTINGS);
     await removeItem(STORAGE_KEYS.STATISTICS);
     await removeItem(STORAGE_KEYS.CHALLENGE_SESSIONS);
-  },
-
-  // Check if this is the first time the app is opened
-  isFirstLaunch: async (): Promise<boolean> => {
-    const settings = await StorageService.getSettings();
-    return settings.isFirstLaunch;
-  },
-
-  // Mark onboarding as complete
-  completeOnboarding: async (): Promise<void> => {
-    const settings = await StorageService.getSettings();
-    settings.isFirstLaunch = false;
-    await StorageService.setSettings(settings);
   },
 };
