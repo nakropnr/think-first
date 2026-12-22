@@ -1,10 +1,11 @@
 /**
- * App Lock Setup Modal (Android Usage Access + Display Over Other Apps)
+ * App Lock Setup Modal (Android Usage Access + Display Over Other Apps + Battery)
  *
- * Guides the user through granting the two standard Android permissions used
- * by Think First's foreground monitor service:
+ * Guides the user through granting the permissions used by Think First's
+ * foreground monitor service:
  * 1. Usage Access (PACKAGE_USAGE_STATS) — detects foreground app package name
  * 2. Display Over Other Apps (SYSTEM_ALERT_WINDOW) — opens math challenge over locked apps
+ * 3. Unrestricted Battery (Recommended) — prevents Samsung/Xiaomi/OPPO from killing background monitoring
  *
  * Does NOT use Accessibility Service, keeping banking and finance apps unaffected.
  */
@@ -29,6 +30,7 @@ interface AppLockSetupModalProps {
   onClose: () => void;
   onGrantUsageAccess: () => void;
   onGrantOverlay: () => void;
+  onGrantBattery: () => void;
 }
 
 export function AppLockSetupModal({
@@ -37,13 +39,15 @@ export function AppLockSetupModal({
   onClose,
   onGrantUsageAccess,
   onGrantOverlay,
+  onGrantBattery,
 }: AppLockSetupModalProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const usageGranted = Boolean(permissions?.usageStatsGranted);
   const overlayGranted = Boolean(permissions?.overlayPermissionGranted);
-  const allGranted = usageGranted && overlayGranted;
+  const batteryIgnored = Boolean(permissions?.batteryOptimizationIgnored);
+  const requiredGranted = usageGranted && overlayGranted;
 
   return (
     <Modal
@@ -57,18 +61,18 @@ export function AppLockSetupModal({
           <ScrollView showsVerticalScrollIndicator={false}>
             <View style={styles.iconContainer}>
               <MaterialIcons
-                name={allGranted ? 'verified-user' : 'shield'}
+                name={requiredGranted ? 'verified-user' : 'shield'}
                 size={36}
-                color={allGranted ? colors.success : colors.primary}
+                color={requiredGranted ? colors.success : colors.primary}
               />
             </View>
 
             <Text style={styles.title}>
-              {allGranted ? 'Protection Ready' : 'Enable Automatic App Blocking'}
+              {requiredGranted ? 'Protection Ready' : 'Enable Automatic App Blocking'}
             </Text>
             <Text style={styles.subtitle}>
-              {allGranted
-                ? 'Both permissions are granted. Think First will automatically challenge you when a protected app opens.'
+              {requiredGranted
+                ? 'Required permissions are granted. Think First will automatically challenge you when a protected app opens.'
                 : 'Grant two standard Android permissions so Think First can detect and lock distracting apps.'}
             </Text>
 
@@ -76,8 +80,10 @@ export function AppLockSetupModal({
               <PermissionStepCard
                 stepNumber={1}
                 title="Usage Access"
+                badge="Required"
                 description="Detects which app is currently on screen so protected apps trigger your math challenge."
                 granted={usageGranted}
+                grantedLabel="Granted · Manage"
                 onPress={onGrantUsageAccess}
                 testID="setup-grant-usage-access"
                 colors={colors}
@@ -87,10 +93,25 @@ export function AppLockSetupModal({
               <PermissionStepCard
                 stepNumber={2}
                 title="Display Over Other Apps"
+                badge="Required"
                 description="Allows Think First to open the math challenge screen immediately over a locked app."
                 granted={overlayGranted}
+                grantedLabel="Granted · Manage"
                 onPress={onGrantOverlay}
                 testID="setup-grant-overlay"
+                colors={colors}
+                styles={styles}
+              />
+
+              <PermissionStepCard
+                stepNumber={3}
+                title="Unrestricted Battery"
+                badge="Recommended"
+                description="Prevents Samsung, Xiaomi, or OPPO battery savers from stopping protection in the background."
+                granted={batteryIgnored}
+                grantedLabel="Unrestricted · Manage"
+                onPress={onGrantBattery}
+                testID="setup-grant-battery"
                 colors={colors}
                 styles={styles}
               />
@@ -105,12 +126,12 @@ export function AppLockSetupModal({
           </ScrollView>
 
           <TouchableOpacity
-            style={[styles.closeButton, allGranted && styles.doneButton]}
+            style={[styles.closeButton, requiredGranted && styles.doneButton]}
             onPress={onClose}
             testID="setup-modal-close"
           >
-            <Text style={[styles.closeButtonText, allGranted && styles.doneButtonText]}>
-              {allGranted ? 'Done' : 'Close'}
+            <Text style={[styles.closeButtonText, requiredGranted && styles.doneButtonText]}>
+              {requiredGranted ? 'Done' : 'Close'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -122,8 +143,10 @@ export function AppLockSetupModal({
 interface PermissionStepCardProps {
   stepNumber: number;
   title: string;
+  badge: string;
   description: string;
   granted: boolean;
+  grantedLabel: string;
   onPress: () => void;
   testID: string;
   colors: ColorPalette;
@@ -133,8 +156,10 @@ interface PermissionStepCardProps {
 function PermissionStepCard({
   stepNumber,
   title,
+  badge,
   description,
   granted,
+  grantedLabel,
   onPress,
   testID,
   colors,
@@ -151,7 +176,10 @@ function PermissionStepCard({
           )}
         </View>
         <View style={styles.stepTextWrap}>
-          <Text style={styles.stepTitle}>{title}</Text>
+          <View style={styles.stepTitleRow}>
+            <Text style={styles.stepTitle}>{title}</Text>
+            <Text style={styles.stepTag}>{badge}</Text>
+          </View>
           <Text style={styles.stepDescription}>{description}</Text>
         </View>
       </View>
@@ -162,7 +190,7 @@ function PermissionStepCard({
         testID={testID}
       >
         <Text style={[styles.stepActionText, granted && styles.stepActionTextGranted]}>
-          {granted ? 'Granted · Manage' : 'Open Settings'}
+          {granted ? grantedLabel : 'Open Settings'}
         </Text>
       </TouchableOpacity>
     </View>
@@ -184,7 +212,7 @@ const createStyles = (colors: ColorPalette) =>
       padding: Spacing.xl,
       width: '100%',
       maxWidth: 420,
-      maxHeight: '88%',
+      maxHeight: '90%',
     },
     iconContainer: {
       width: 64,
@@ -251,11 +279,23 @@ const createStyles = (colors: ColorPalette) =>
     stepTextWrap: {
       flex: 1,
     },
+    stepTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: Spacing.xs,
+      marginBottom: 2,
+    },
     stepTitle: {
       fontSize: Typography.sizes.base,
       fontWeight: Typography.weights.semibold,
       color: colors.text,
-      marginBottom: 2,
+      flexShrink: 1,
+    },
+    stepTag: {
+      fontSize: Typography.sizes.xs,
+      color: colors.textSecondary,
+      fontWeight: Typography.weights.medium,
     },
     stepDescription: {
       fontSize: Typography.sizes.xs,

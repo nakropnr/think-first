@@ -3,12 +3,17 @@ package com.thinkfirst.lock
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Base64
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 
 class ThinkFirstLockModule : Module() {
@@ -21,15 +26,21 @@ class ThinkFirstLockModule : Module() {
     AsyncFunction("checkPermissions") {
       val usageStatsGranted = LockPermissions.isUsageStatsGranted(context)
       val overlayGranted = LockPermissions.isOverlayGranted(context)
+      val batteryIgnored = LockPermissions.isIgnoringBatteryOptimizations(context)
       val canDetect = usageStatsGranted && overlayGranted
 
-      if (canDetect) {
+      val startedOrActive = if (canDetect) {
         ThinkFirstMonitorService.syncServiceState(context)
+      } else {
+        false
       }
+      val monitoringActive = ThinkFirstMonitorService.isRunning || startedOrActive
 
       mapOf(
         "usageStatsGranted" to usageStatsGranted,
         "overlayPermissionGranted" to overlayGranted,
+        "batteryOptimizationIgnored" to batteryIgnored,
+        "isMonitoringActive" to monitoringActive,
         "canDetectApps" to canDetect,
         "isNativeSupported" to true,
       )
@@ -100,6 +111,19 @@ class ThinkFirstLockModule : Module() {
       openSettingsWithFallback(primary, fallback)
     }
 
+    AsyncFunction("openBatteryOptimizationSettings") {
+      val appDetails = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:${context.packageName}"),
+      )
+      val primary = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+      } else {
+        appDetails
+      }
+      openSettingsWithFallback(primary, appDetails)
+    }
+
     AsyncFunction("launchApp") { packageName: String ->
       val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
       if (launchIntent == null) {
@@ -162,15 +186,45 @@ class ThinkFirstLockModule : Module() {
 
       val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
       val displayName = if (label.isNotEmpty()) label else pkg
+      val iconDataUri = try {
+        encodeDrawableToDataUri(info.loadIcon(pm))
+      } catch (_: Exception) {
+        ""
+      }
 
       apps.add(
         mapOf(
           "name" to displayName,
           "packageName" to pkg,
+          "icon" to iconDataUri,
         ),
       )
     }
 
     return apps.sortedBy { it["name"]?.lowercase(Locale.ROOT) ?: "" }
+  }
+
+  private fun encodeDrawableToDataUri(drawable: Drawable?): String {
+    if (drawable == null) return ""
+    return try {
+      val size = 64
+      val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+      val canvas = Canvas(bitmap)
+      drawable.setBounds(0, 0, size, size)
+      drawable.draw(canvas)
+
+      val output = ByteArrayOutputStream()
+      bitmap.compress(Bitmap.CompressFormat.PNG, 85, output)
+      bitmap.recycle()
+
+      val bytes = output.toByteArray()
+      if (bytes.isEmpty()) {
+        ""
+      } else {
+        "data:image/png;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+      }
+    } catch (_: Exception) {
+      ""
+    }
   }
 }

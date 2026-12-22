@@ -10,7 +10,7 @@
  * "▶️ Test Lock" flow keeps working everywhere.
  */
 
-import { Platform } from 'react-native';
+import { PermissionsAndroid, Platform } from 'react-native';
 import {
   getThinkFirstLockNativeModule,
   ThinkFirstLockNativeModule,
@@ -31,6 +31,8 @@ export interface NativeLockRuleEntry {
 const FALLBACK_PERMISSIONS: AppLockPermissions = {
   usageStatsGranted: false,
   overlayPermissionGranted: false,
+  batteryOptimizationIgnored: false,
+  isMonitoringActive: false,
   canDetectApps: false,
   isNativeSupported: false,
 };
@@ -100,7 +102,7 @@ export function isNativeModuleAvailable(): boolean {
 }
 
 /**
- * Query Android Usage Access and Display Over Other Apps permission status.
+ * Query Android Usage Access, Overlay, Battery Optimization, and monitor service status.
  * Always resolves safely to all-false on Web, iOS, and Expo Go.
  */
 export async function checkPermissions(): Promise<AppLockPermissions> {
@@ -111,9 +113,16 @@ export async function checkPermissions(): Promise<AppLockPermissions> {
 
   try {
     const result = await nativeModule.checkPermissions();
+    const monitoring =
+      typeof result.isMonitoringActive === 'boolean'
+        ? result.isMonitoringActive
+        : isMonitoringActive();
+
     return {
       usageStatsGranted: Boolean(result.usageStatsGranted),
       overlayPermissionGranted: Boolean(result.overlayPermissionGranted),
+      batteryOptimizationIgnored: Boolean(result.batteryOptimizationIgnored),
+      isMonitoringActive: monitoring,
       canDetectApps: Boolean(result.canDetectApps),
       isNativeSupported: Boolean(result.isNativeSupported),
     };
@@ -135,6 +144,39 @@ export function isMonitoringActive(): boolean {
   try {
     return Boolean(nativeModule.isMonitoringActive());
   } catch {
+    return false;
+  }
+}
+
+/**
+ * Request runtime POST_NOTIFICATIONS permission on Android 13+ (API 33+)
+ * so the quiet foreground-service protection status notification appears cleanly.
+ * Safe no-op returning true on Android < 13, iOS, and Web.
+ */
+export async function requestNotificationPermission(): Promise<boolean> {
+  if (Platform.OS !== 'android') {
+    return true;
+  }
+  const apiLevel = typeof Platform.Version === 'number'
+    ? Platform.Version
+    : Number.parseInt(String(Platform.Version), 10);
+  if (Number.isNaN(apiLevel) || apiLevel < 33) {
+    return true;
+  }
+
+  try {
+    const permission = 'android.permission.POST_NOTIFICATIONS' as const;
+    if (typeof PermissionsAndroid?.check === 'function') {
+      const alreadyGranted = await PermissionsAndroid.check(permission);
+      if (alreadyGranted) return true;
+    }
+    if (typeof PermissionsAndroid?.request === 'function') {
+      const result = await PermissionsAndroid.request(permission);
+      return result === PermissionsAndroid.RESULTS.GRANTED;
+    }
+    return false;
+  } catch (error) {
+    console.warn('[AppLockService] requestNotificationPermission failed:', error);
     return false;
   }
 }
@@ -232,6 +274,10 @@ export async function getInstalledApps(): Promise<InstalledApp[]> {
       .map((item) => ({
         name: item.name.trim() || item.packageName,
         packageName: item.packageName.trim(),
+        icon:
+          typeof item.icon === 'string' && item.icon.trim().length > 0
+            ? item.icon.trim()
+            : null,
       }));
   } catch (error) {
     console.warn('[AppLockService] getInstalledApps failed:', error);
@@ -275,6 +321,27 @@ export async function openOverlaySettings(): Promise<boolean> {
 }
 
 /**
+ * Open Android's Battery Optimization settings so users on Samsung/Xiaomi/OPPO
+ * can set Think First to Unrestricted battery usage.
+ */
+export async function openBatteryOptimizationSettings(): Promise<boolean> {
+  const nativeModule = getNativeModule();
+  if (
+    !nativeModule ||
+    typeof nativeModule.openBatteryOptimizationSettings !== 'function'
+  ) {
+    return false;
+  }
+
+  try {
+    return await nativeModule.openBatteryOptimizationSettings();
+  } catch (error) {
+    console.warn('[AppLockService] openBatteryOptimizationSettings failed:', error);
+    return false;
+  }
+}
+
+/**
  * Launch a target Android app after a successful math challenge unlock.
  */
 export async function launchApp(packageName: string): Promise<boolean> {
@@ -313,6 +380,7 @@ export const AppLockService = {
   isNativeModuleAvailable,
   checkPermissions,
   isMonitoringActive,
+  requestNotificationPermission,
   startMonitoring,
   stopMonitoring,
   syncProtectedApps,
@@ -320,6 +388,7 @@ export const AppLockService = {
   getInstalledApps,
   openUsageAccessSettings,
   openOverlaySettings,
+  openBatteryOptimizationSettings,
   launchApp,
   goToHome,
 };

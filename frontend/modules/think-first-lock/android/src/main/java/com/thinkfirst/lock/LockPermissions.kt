@@ -5,6 +5,7 @@ import android.app.AppOpsManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 
@@ -48,6 +49,19 @@ object LockPermissions {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       try {
         Settings.canDrawOverlays(context)
+      } catch (_: Exception) {
+        false
+      }
+    } else {
+      true
+    }
+  }
+
+  fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      try {
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: false
       } catch (_: Exception) {
         false
       }

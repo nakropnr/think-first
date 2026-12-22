@@ -61,6 +61,7 @@ import {
   launchApp,
   goToHome,
 } from '@/src/services/app-lock.service';
+import { AppIcon } from '@/src/components/AppIcon';
 import { MathProblem, ChallengeSession } from '@/src/types';
 
 /**
@@ -439,7 +440,9 @@ export default function LockScreen() {
           </View>
 
           <View style={styles.cooldownAppInfo}>
-            <Text style={styles.cooldownAppIcon}>{app.icon || '📱'}</Text>
+            <View style={styles.cooldownAppIcon}>
+              <AppIcon icon={app.icon} size={32} emojiSize={28} />
+            </View>
             <Text style={styles.cooldownAppName}>{app.name}</Text>
           </View>
 
@@ -485,7 +488,9 @@ export default function LockScreen() {
         >
           {/* App Info */}
           <View style={styles.appInfoContainer}>
-            <Text style={styles.appIcon}>{app.icon || '📱'}</Text>
+            <View style={styles.appIcon}>
+              <AppIcon icon={app.icon} size={64} emojiSize={56} />
+            </View>
             <Text style={styles.appName}>{app.name}</Text>
             <Text style={styles.thinkFirstText}>Think First</Text>
           </View>
@@ -638,8 +643,9 @@ const createStyles = (colors: ColorPalette) =>
       marginBottom: Spacing.xl,
     },
     appIcon: {
-      fontSize: 64,
       marginBottom: Spacing.sm,
+      justifyContent: 'center',
+      alignItems: 'center',
     },
     appName: {
       fontSize: Typography.sizes['2xl'],
@@ -804,8 +810,9 @@ const createStyles = (colors: ColorPalette) =>
       marginBottom: Spacing.xl,
     },
     cooldownAppIcon: {
-      fontSize: 32,
       marginRight: Spacing.sm,
+      justifyContent: 'center',
+      alignItems: 'center',
     },
     cooldownAppName: {
       fontSize: Typography.sizes.lg,

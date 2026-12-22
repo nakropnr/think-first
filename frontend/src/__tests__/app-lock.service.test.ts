@@ -12,8 +12,10 @@ import {
   isMonitoringActive,
   isNativeModuleAvailable,
   launchApp,
+  openBatteryOptimizationSettings,
   openOverlaySettings,
   openUsageAccessSettings,
+  requestNotificationPermission,
   serializeLockRules,
   serializeSchedule,
   startMonitoring,
@@ -33,10 +35,13 @@ test('AppLockService returns safe fallbacks when native module is unavailable (W
   assert.deepEqual(await checkPermissions(), {
     usageStatsGranted: false,
     overlayPermissionGranted: false,
+    batteryOptimizationIgnored: false,
+    isMonitoringActive: false,
     canDetectApps: false,
     isNativeSupported: false,
   });
   assert.deepEqual(await getInstalledApps(), []);
+  assert.equal(await requestNotificationPermission(), true);
   assert.equal(await startMonitoring(), false);
   assert.equal(await stopMonitoring(), false);
   assert.equal(await syncProtectedApps([]), false);
@@ -46,6 +51,7 @@ test('AppLockService returns safe fallbacks when native module is unavailable (W
   );
   assert.equal(await openUsageAccessSettings(), false);
   assert.equal(await openOverlaySettings(), false);
+  assert.equal(await openBatteryOptimizationSettings(), false);
   assert.equal(await launchApp('com.instagram.android'), false);
   assert.equal(await goToHome(), false);
 
@@ -58,7 +64,7 @@ test('serializeLockRules and serializeSchedule normalize contracts for Kotlin Lo
       id: 'app_1',
       name: 'Instagram',
       packageName: '  COM.Instagram.Android ',
-      icon: '📷',
+      icon: 'data:image/png;base64,iVBORw0KGgo=',
       isProtected: true,
       unlockUntil: 1700000000000,
       blockedCount: 2,
@@ -80,6 +86,7 @@ test('serializeLockRules and serializeSchedule normalize contracts for Kotlin Lo
   >;
 
   assert.deepEqual(Object.keys(parsed), ['com.instagram.android']);
+  // Base64 icon must NOT be serialized into native SharedPreferences rules
   assert.deepEqual(parsed['com.instagram.android'], {
     appId: 'app_1',
     isProtected: true,
@@ -98,7 +105,7 @@ test('serializeLockRules and serializeSchedule normalize contracts for Kotlin Lo
   });
 });
 
-test('AppLockService delegates to native module and syncs rules from useAppsStore', async () => {
+test('AppLockService delegates to native module, returns icons, and syncs rules from useAppsStore', async () => {
   const syncedPayloads: string[] = [];
   const syncedSchedules: string[] = [];
   const launchedPackages: string[] = [];
@@ -109,6 +116,8 @@ test('AppLockService delegates to native module and syncs rules from useAppsStor
     checkPermissions: async () => ({
       usageStatsGranted: true,
       overlayPermissionGranted: true,
+      batteryOptimizationIgnored: true,
+      isMonitoringActive: monitoring,
       canDetectApps: true,
       isNativeSupported: true,
     }),
@@ -130,10 +139,20 @@ test('AppLockService delegates to native module and syncs rules from useAppsStor
       return true;
     },
     getInstalledApps: async () => [
-      { name: 'YouTube', packageName: 'com.google.android.youtube' },
+      {
+        name: 'YouTube',
+        packageName: 'com.google.android.youtube',
+        icon: 'data:image/png;base64,abc123',
+      },
+      {
+        name: 'No Icon App',
+        packageName: 'com.example.noicon',
+        icon: '',
+      },
     ],
     openUsageAccessSettings: async () => true,
     openOverlaySettings: async () => true,
+    openBatteryOptimizationSettings: async () => true,
     launchApp: async (pkg: string) => {
       launchedPackages.push(pkg);
       return true;
@@ -157,14 +176,26 @@ test('AppLockService delegates to native module and syncs rules from useAppsStor
     assert.deepEqual(await checkPermissions(), {
       usageStatsGranted: true,
       overlayPermissionGranted: true,
+      batteryOptimizationIgnored: true,
+      isMonitoringActive: true,
       canDetectApps: true,
       isNativeSupported: true,
     });
     assert.deepEqual(await getInstalledApps(), [
-      { name: 'YouTube', packageName: 'com.google.android.youtube' },
+      {
+        name: 'YouTube',
+        packageName: 'com.google.android.youtube',
+        icon: 'data:image/png;base64,abc123',
+      },
+      {
+        name: 'No Icon App',
+        packageName: 'com.example.noicon',
+        icon: null,
+      },
     ]);
     assert.equal(await openUsageAccessSettings(), true);
     assert.equal(await openOverlaySettings(), true);
+    assert.equal(await openBatteryOptimizationSettings(), true);
 
     assert.equal(
       await syncProtectionSchedule({ enabled: true, startMinutes: 540, endMinutes: 1020 }),
@@ -207,7 +238,7 @@ test('AppLockService delegates to native module and syncs rules from useAppsStor
   }
 });
 
-test('withThinkFirstLock Config Plugin injects <queries> launcher intent and singleTask idempotently', async () => {
+test('withThinkFirstLock Config Plugin injects UsageStats permissions, <queries>, and singleTask idempotently', async () => {
   const require = createRequire(import.meta.url);
   const withThinkFirstLock = require('../../plugins/withThinkFirstLock.js');
 
@@ -222,6 +253,8 @@ test('withThinkFirstLock Config Plugin injects <queries> launcher intent and sin
 
   const mockManifest = {
     manifest: {
+      $: {},
+      'uses-permission': [],
       queries: [],
       application: [
         {
@@ -242,7 +275,24 @@ test('withThinkFirstLock Config Plugin injects <queries> launcher intent and sin
   const mod = twice.mods.android.manifest;
   const result = await mod({ modResults: mockManifest });
 
-  const queries = result.modResults.manifest.queries;
+  const manifest = result.modResults.manifest;
+  assert.equal(manifest.$['xmlns:tools'], 'http://schemas.android.com/tools');
+
+  const permNames = manifest['uses-permission'].map((p: any) => p.$['android:name']);
+  assert.deepEqual(permNames, [
+    'android.permission.PACKAGE_USAGE_STATS',
+    'android.permission.SYSTEM_ALERT_WINDOW',
+    'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
+    'android.permission.POST_NOTIFICATIONS',
+    'android.permission.RECEIVE_BOOT_COMPLETED',
+  ]);
+  assert.equal(
+    manifest['uses-permission'][0].$['tools:ignore'],
+    'ProtectedPermissions'
+  );
+
+  const queries = manifest.queries;
   assert.equal(queries.length, 1);
   assert.equal(queries[0].intent.length, 1);
   assert.equal(
@@ -254,7 +304,7 @@ test('withThinkFirstLock Config Plugin injects <queries> launcher intent and sin
     'android.intent.category.LAUNCHER'
   );
   assert.equal(
-    result.modResults.manifest.application[0].activity[0].$['android:launchMode'],
+    manifest.application[0].activity[0].$['android:launchMode'],
     'singleTask'
   );
 });

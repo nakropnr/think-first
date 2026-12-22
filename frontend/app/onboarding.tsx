@@ -187,7 +187,7 @@ export default function OnboardingScreen() {
               <View style={styles.readyTextContainer}>
                 <Text style={styles.readyTitle}>Preview & Native Mode</Text>
                 <Text style={styles.readyText}>
-                  On Android native builds, enable Accessibility Service in Apps to block automatically.
+                  On Android builds, grant Usage Access and Display Over Other Apps in the Apps tab to block automatically (banking-app friendly).
                   In Web or Expo Go, tap the play button to test the lock screen.
                 </Text>
               </View>

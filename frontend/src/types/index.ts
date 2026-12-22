@@ -154,6 +154,8 @@ export interface SuggestedApp {
 export interface AppLockPermissions {
   usageStatsGranted: boolean;
   overlayPermissionGranted: boolean;
+  batteryOptimizationIgnored: boolean;
+  isMonitoringActive: boolean;
   canDetectApps: boolean;
   isNativeSupported: boolean;
 }
@@ -164,4 +166,5 @@ export interface AppLockPermissions {
 export interface InstalledApp {
   name: string;
   packageName: string;
+  icon?: string | null;
 }

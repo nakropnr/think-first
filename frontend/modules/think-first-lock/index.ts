@@ -3,6 +3,8 @@ import { requireOptionalNativeModule } from 'expo';
 export interface NativeAppLockPermissions {
   usageStatsGranted: boolean;
   overlayPermissionGranted: boolean;
+  batteryOptimizationIgnored?: boolean;
+  isMonitoringActive?: boolean;
   canDetectApps: boolean;
   isNativeSupported: boolean;
 }
@@ -10,6 +12,7 @@ export interface NativeAppLockPermissions {
 export interface NativeInstalledApp {
   name: string;
   packageName: string;
+  icon?: string | null;
 }
 
 export interface ThinkFirstLockNativeModule {
@@ -22,6 +25,7 @@ export interface ThinkFirstLockNativeModule {
   getInstalledApps(): Promise<NativeInstalledApp[]>;
   openUsageAccessSettings(): Promise<boolean>;
   openOverlaySettings(): Promise<boolean>;
+  openBatteryOptimizationSettings?(): Promise<boolean>;
   launchApp(packageName: string): Promise<boolean>;
   goToHome(): Promise<boolean>;
 }

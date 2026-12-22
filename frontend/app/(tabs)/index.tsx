@@ -11,7 +11,7 @@
  * - Protection overview & all-time totals
  */
 
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useEffect, useState, useMemo } from 'react';
@@ -25,6 +25,8 @@ import { useTheme } from '@/src/hooks/use-theme';
 import { useStatisticsStore } from '@/src/stores/statistics.store';
 import { useAppsStore } from '@/src/stores/apps.store';
 import { useSettingsStore } from '@/src/stores/settings.store';
+import { AppIcon } from '@/src/components/AppIcon';
+import { HapticsService } from '@/src/services/haptics.service';
 import {
   formatCountdown,
   formatMinutesOfDay,
@@ -87,9 +89,14 @@ export default function HomeScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const { stats, getSuccessRate } = useStatisticsStore();
-  const { apps, checkAndUpdateTimers } = useAppsStore();
+  const { apps, lockApp, checkAndUpdateTimers } = useAppsStore();
   const { settings } = useSettingsStore();
   const [currentTime, setCurrentTime] = useState(Date.now());
+
+  const handleRelockNow = async (appId: string) => {
+    void HapticsService.selection(settings.hapticsEnabled);
+    await lockApp(appId);
+  };
 
   const hasActiveTimers = useMemo(
     () => apps.some((a) => a.unlockUntil !== null),
@@ -292,14 +299,23 @@ export default function HomeScreen() {
             <Text style={styles.sectionTitle}>🔓 Currently Unlocked</Text>
             {unlockedApps.map((app) => (
               <View key={app.id} style={styles.unlockedAppCard}>
-                <Text style={styles.unlockedAppIcon}>{app.icon || '📱'}</Text>
+                <View style={styles.unlockedAppIconWrap}>
+                  <AppIcon icon={app.icon} size={32} emojiSize={26} />
+                </View>
                 <View style={styles.unlockedAppInfo}>
                   <Text style={styles.unlockedAppName}>{app.name}</Text>
                   <Text style={styles.unlockedAppTimer}>
                     Re-locks in {formatCountdown(Math.max(0, (app.unlockUntil ?? 0) - currentTime))}
                   </Text>
                 </View>
-                <MaterialIcons name="lock-open" size={20} color={colors.warning} />
+                <TouchableOpacity
+                  style={styles.relockButton}
+                  onPress={() => handleRelockNow(app.id)}
+                  testID={`home-relock-${app.id}`}
+                >
+                  <MaterialIcons name="lock" size={16} color={colors.warning} />
+                  <Text style={styles.relockButtonText}>Lock</Text>
+                </TouchableOpacity>
               </View>
             ))}
           </View>
@@ -623,9 +639,26 @@ const createStyles = (colors: ColorPalette) =>
       borderRadius: BorderRadius.lg,
       marginBottom: Spacing.sm,
     },
-    unlockedAppIcon: {
-      fontSize: 28,
+    unlockedAppIconWrap: {
+      width: 36,
+      height: 36,
+      justifyContent: 'center',
+      alignItems: 'center',
       marginRight: Spacing.md,
+    },
+    relockButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: colors.background,
+      paddingHorizontal: Spacing.sm,
+      paddingVertical: Spacing.xs,
+      borderRadius: BorderRadius.md,
+    },
+    relockButtonText: {
+      fontSize: Typography.sizes.xs,
+      fontWeight: Typography.weights.semibold,
+      color: colors.warning,
     },
     unlockedAppInfo: {
       flex: 1,

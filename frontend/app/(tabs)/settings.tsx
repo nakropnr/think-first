@@ -39,8 +39,11 @@ import { HapticsService } from '@/src/services/haptics.service';
 import { formatMinutesOfDay } from '@/src/services/time.service';
 import {
   checkPermissions,
+  openBatteryOptimizationSettings,
   openOverlaySettings,
   openUsageAccessSettings,
+  requestNotificationPermission,
+  startMonitoring,
 } from '@/src/services/app-lock.service';
 import { AppLockSetupModal } from '@/src/components/AppLockSetupModal';
 import { AppLockPermissions, Difficulty, ThemeMode } from '@/src/types';
@@ -83,10 +86,16 @@ const THEME_OPTIONS: OptionItem<ThemeMode>[] = [
   { value: 'system', label: 'System', description: 'Follow device setting' },
 ];
 
-const HOUR_OPTIONS: OptionItem<number>[] = Array.from({ length: 24 }, (_, hour) => ({
-  value: hour * 60,
-  label: formatMinutesOfDay(hour * 60),
-}));
+const SCHEDULE_TIME_OPTIONS: OptionItem<number>[] = Array.from(
+  { length: 48 },
+  (_, index) => {
+    const minutes = index * 30;
+    return {
+      value: minutes,
+      label: formatMinutesOfDay(minutes),
+    };
+  }
+);
 
 type PickerModalType =
   | 'difficulty'
@@ -115,7 +124,11 @@ export default function SettingsScreen() {
     updateSchedule,
   } = useSettingsStore();
   const { resetAllStats, loadStats } = useStatisticsStore();
-  const { loadApps } = useAppsStore();
+  const { apps, loadApps } = useAppsStore();
+  const protectedCount = useMemo(
+    () => apps.filter((a) => a.isProtected).length,
+    [apps]
+  );
 
   const [modalType, setModalType] = useState<PickerModalType>(null);
   const [confirmModal, setConfirmModal] = useState<'stats' | 'all' | null>(null);
@@ -147,6 +160,23 @@ export default function SettingsScreen() {
 
   const handleOpenOverlaySettings = async () => {
     await openOverlaySettings();
+  };
+
+  const handleOpenBatterySettings = async () => {
+    await openBatteryOptimizationSettings();
+  };
+
+  const handleMonitorStatusPress = async () => {
+    void HapticsService.selection(settings.hapticsEnabled);
+    if (!permissions?.canDetectApps) {
+      void requestNotificationPermission();
+      setShowSetupModal(true);
+      return;
+    }
+    await requestNotificationPermission();
+    await startMonitoring();
+    const updated = await checkPermissions();
+    setPermissions(updated);
   };
 
   const handleSelect = async (value: any) => {
@@ -208,8 +238,8 @@ export default function SettingsScreen() {
       case 'attempts': return MAX_ATTEMPTS_OPTIONS;
       case 'cooldown': return COOLDOWN_OPTIONS;
       case 'theme': return THEME_OPTIONS;
-      case 'scheduleStart': return HOUR_OPTIONS;
-      case 'scheduleEnd': return HOUR_OPTIONS;
+      case 'scheduleStart': return SCHEDULE_TIME_OPTIONS;
+      case 'scheduleEnd': return SCHEDULE_TIME_OPTIONS;
       default: return [];
     }
   };
@@ -380,10 +410,30 @@ export default function SettingsScreen() {
             <Text style={styles.sectionTitle}>App Interception</Text>
             <View style={styles.section}>
               <SettingRow
+                icon="verified-user"
+                label="Protection Service"
+                value={
+                  !permissions.canDetectApps
+                    ? 'Setup Required'
+                    : protectedCount === 0
+                      ? 'Add an App'
+                      : permissions.isMonitoringActive
+                        ? 'Active'
+                        : 'Paused · Tap to Restart'
+                }
+                onPress={handleMonitorStatusPress}
+                colors={colors}
+                styles={styles}
+                testID="setting-monitor-status"
+              />
+              <SettingRow
                 icon="bar-chart"
                 label="Usage Access"
                 value={permissions.usageStatsGranted ? 'Granted' : 'Not Granted'}
-                onPress={() => setShowSetupModal(true)}
+                onPress={() => {
+                  void requestNotificationPermission();
+                  setShowSetupModal(true);
+                }}
                 colors={colors}
                 styles={styles}
                 testID="setting-usage-access"
@@ -392,10 +442,22 @@ export default function SettingsScreen() {
                 icon="layers"
                 label="Display Over Other Apps"
                 value={permissions.overlayPermissionGranted ? 'Granted' : 'Not Granted'}
-                onPress={() => setShowSetupModal(true)}
+                onPress={() => {
+                  void requestNotificationPermission();
+                  setShowSetupModal(true);
+                }}
                 colors={colors}
                 styles={styles}
                 testID="setting-overlay-permission"
+              />
+              <SettingRow
+                icon="battery-charging-full"
+                label="Battery Optimization"
+                value={permissions.batteryOptimizationIgnored ? 'Unrestricted' : 'Optimized'}
+                onPress={() => setShowSetupModal(true)}
+                colors={colors}
+                styles={styles}
+                testID="setting-battery-optimization"
               />
             </View>
           </>
@@ -546,6 +608,7 @@ export default function SettingsScreen() {
         onClose={() => setShowSetupModal(false)}
         onGrantUsageAccess={handleOpenUsageAccessSettings}
         onGrantOverlay={handleOpenOverlaySettings}
+        onGrantBattery={handleOpenBatterySettings}
       />
     </SafeAreaView>
   );

@@ -40,9 +40,13 @@ import { HapticsService } from '@/src/services/haptics.service';
 import {
   checkPermissions,
   getInstalledApps,
+  openBatteryOptimizationSettings,
   openOverlaySettings,
   openUsageAccessSettings,
+  requestNotificationPermission,
+  startMonitoring,
 } from '@/src/services/app-lock.service';
+import { AppIcon } from '@/src/components/AppIcon';
 import { AppLockSetupModal } from '@/src/components/AppLockSetupModal';
 import { useRouter } from 'expo-router';
 
@@ -55,8 +59,12 @@ export default function AppsScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
-  const { apps, addApp, removeApp, toggleProtection, checkAndUpdateTimers } = useAppsStore();
+  const { apps, addApp, removeApp, toggleProtection, lockApp, checkAndUpdateTimers } = useAppsStore();
   const hapticsEnabled = useSettingsStore((state) => state.settings.hapticsEnabled);
+  const protectedCount = useMemo(
+    () => apps.filter((a) => a.isProtected).length,
+    [apps]
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -172,12 +180,21 @@ export default function AppsScreen() {
       id: generateId(),
       name: installed.name,
       packageName: installed.packageName,
-      icon: '📱',
+      icon: installed.icon || '📱',
       isProtected: true,
       unlockUntil: null,
       blockedCount: 0,
     };
     await addApp(newApp);
+    if (permissions?.isNativeSupported) {
+      const updated = await checkPermissions();
+      setPermissions(updated);
+    }
+  };
+
+  const handleOpenSetupModal = () => {
+    void requestNotificationPermission();
+    setShowSetupModal(true);
   };
 
   const handleOpenUsageAccessSettings = async () => {
@@ -186,6 +203,23 @@ export default function AppsScreen() {
 
   const handleOpenOverlaySettings = async () => {
     await openOverlaySettings();
+  };
+
+  const handleOpenBatterySettings = async () => {
+    await openBatteryOptimizationSettings();
+  };
+
+  const handleRestartMonitoring = async () => {
+    void HapticsService.selection(hapticsEnabled);
+    await requestNotificationPermission();
+    await startMonitoring();
+    const updated = await checkPermissions();
+    setPermissions(updated);
+  };
+
+  const handleRelockNow = async (appId: string) => {
+    void HapticsService.selection(hapticsEnabled);
+    await lockApp(appId);
   };
 
   const handleAddCustom = async () => {
@@ -299,7 +333,7 @@ export default function AppsScreen() {
             </View>
             <TouchableOpacity
               style={styles.permissionBannerButton}
-              onPress={() => setShowSetupModal(true)}
+              onPress={handleOpenSetupModal}
               testID="enable-auto-block-button"
             >
               <Text style={styles.permissionBannerButtonText}>Set Up Protection</Text>
@@ -307,14 +341,44 @@ export default function AppsScreen() {
           </View>
         )}
 
-        {permissions?.isNativeSupported && permissions.canDetectApps && (
-          <View style={styles.activeBanner} testID="auto-block-active-badge">
-            <MaterialIcons name="verified-user" size={18} color={colors.success} />
-            <Text style={styles.activeBannerText}>
-              Automatic app blocking is active
-            </Text>
-          </View>
-        )}
+        {permissions?.isNativeSupported &&
+          permissions.canDetectApps &&
+          protectedCount > 0 &&
+          !permissions.isMonitoringActive && (
+            <View style={styles.permissionBanner} testID="monitor-paused-banner">
+              <View style={styles.permissionBannerHeader}>
+                <MaterialIcons name="pause-circle-outline" size={24} color={colors.warning} />
+                <View style={styles.permissionBannerTextWrap}>
+                  <Text style={styles.permissionBannerTitle}>
+                    Protection Service Paused
+                  </Text>
+                  <Text style={styles.permissionBannerSubtitle}>
+                    Android paused background monitoring. Tap Restart to resume automatic blocking.
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                style={styles.permissionBannerButton}
+                onPress={handleRestartMonitoring}
+                testID="restart-protection-button"
+              >
+                <Text style={styles.permissionBannerButtonText}>Restart Protection</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+        {permissions?.isNativeSupported &&
+          permissions.canDetectApps &&
+          (protectedCount === 0 || permissions.isMonitoringActive) && (
+            <View style={styles.activeBanner} testID="auto-block-active-badge">
+              <MaterialIcons name="verified-user" size={18} color={colors.success} />
+              <Text style={styles.activeBannerText}>
+                {protectedCount === 0
+                  ? 'Permissions granted · Add an app to activate blocking'
+                  : 'Automatic app blocking is active'}
+              </Text>
+            </View>
+          )}
 
         {/* Empty state - no apps at all */}
         {apps.length === 0 && filteredSuggestions.length > 0 && (
@@ -341,6 +405,7 @@ export default function AppsScreen() {
                 onToggle={() => handleToggle(app.id)}
                 onRemove={() => setAppToDelete(app)}
                 onTest={() => handleTestLock(app.id)}
+                onRelock={() => handleRelockNow(app.id)}
               />
             ))}
           </View>
@@ -373,7 +438,7 @@ export default function AppsScreen() {
               <SuggestionItem
                 key={deviceApp.packageName}
                 name={deviceApp.name}
-                icon="📱"
+                icon={deviceApp.icon || '📱'}
                 colors={colors}
                 styles={styles}
                 onAdd={() => handleAddInstalled(deviceApp)}
@@ -513,6 +578,7 @@ export default function AppsScreen() {
         onClose={() => setShowSetupModal(false)}
         onGrantUsageAccess={handleOpenUsageAccessSettings}
         onGrantOverlay={handleOpenOverlaySettings}
+        onGrantBattery={handleOpenBatterySettings}
       />
     </SafeAreaView>
   );
@@ -526,6 +592,7 @@ interface AppItemProps {
   onToggle: () => void;
   onRemove: () => void;
   onTest: () => void;
+  onRelock: () => void;
 }
 
 function AppItem({
@@ -536,6 +603,7 @@ function AppItem({
   onToggle,
   onRemove,
   onTest,
+  onRelock,
 }: AppItemProps) {
   const remaining = app.unlockUntil ? Math.max(0, app.unlockUntil - currentTime) : 0;
   const unlocked = remaining > 0;
@@ -543,7 +611,7 @@ function AppItem({
   return (
     <View style={styles.appItem} testID={`app-item-${app.id}`}>
       <View style={styles.appIcon}>
-        <Text style={styles.appIconText}>{app.icon || '📱'}</Text>
+        <AppIcon icon={app.icon} size={32} emojiSize={24} />
       </View>
       <View style={styles.appInfo}>
         <Text style={styles.appName}>{app.name}</Text>
@@ -563,6 +631,15 @@ function AppItem({
         )}
       </View>
       <View style={styles.appActions}>
+        {unlocked && (
+          <TouchableOpacity
+            onPress={onRelock}
+            style={styles.iconButton}
+            testID={`relock-app-${app.id}`}
+          >
+            <MaterialIcons name="lock" size={20} color={colors.warning} />
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           onPress={onTest}
           style={styles.iconButton}
@@ -605,7 +682,7 @@ function SuggestionItem({ name, icon, colors, styles, onAdd }: SuggestionItemPro
       testID={`suggestion-${name}`}
     >
       <View style={styles.appIcon}>
-        <Text style={styles.appIconText}>{icon}</Text>
+        <AppIcon icon={icon} size={32} emojiSize={24} />
       </View>
       <View style={styles.appInfo}>
         <Text style={styles.appName}>{name}</Text>
@@ -774,9 +851,6 @@ const createStyles = (colors: ColorPalette) =>
       justifyContent: 'center',
       alignItems: 'center',
       marginRight: Spacing.md,
-    },
-    appIconText: {
-      fontSize: 24,
     },
     appInfo: {
       flex: 1,
