@@ -4,6 +4,12 @@ A mindful mobile app built with **React Native (Expo SDK 54)** and **TypeScript*
 
 > *"Do I really need to open this app right now?"*
 
+## Screenshots
+
+| Home Dashboard | Protected Apps | Settings |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/home-dashboard.jpg" alt="Home Dashboard" width="240" /> | <img src="docs/screenshots/protected-apps.jpg" alt="Protected Apps" width="240" /> | <img src="docs/screenshots/settings.jpg" alt="Settings" width="240" /> |
+
 ## Features
 
 - **Protected Apps Manager**: Quick-add common distracting apps (Instagram, TikTok, Reddit, YouTube, X, etc.) or add custom package names, with real-time search and per-app toggles.
