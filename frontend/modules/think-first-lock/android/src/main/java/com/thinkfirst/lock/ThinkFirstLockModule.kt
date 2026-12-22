@@ -19,27 +19,40 @@ class ThinkFirstLockModule : Module() {
     Name("ThinkFirstLock")
 
     AsyncFunction("checkPermissions") {
-      val accessibilityEnabled = isAccessibilityServiceEnabled(context)
-      val overlayGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        Settings.canDrawOverlays(context)
-      } else {
-        true
+      val usageStatsGranted = LockPermissions.isUsageStatsGranted(context)
+      val overlayGranted = LockPermissions.isOverlayGranted(context)
+      val canDetect = usageStatsGranted && overlayGranted
+
+      if (canDetect) {
+        ThinkFirstMonitorService.syncServiceState(context)
       }
 
       mapOf(
-        "accessibilityEnabled" to accessibilityEnabled,
+        "usageStatsGranted" to usageStatsGranted,
         "overlayPermissionGranted" to overlayGranted,
-        "canDetectApps" to accessibilityEnabled,
+        "canDetectApps" to canDetect,
         "isNativeSupported" to true,
       )
     }
 
     Function("isMonitoringActive") {
-      ThinkFirstAccessibilityService.isRunning || isAccessibilityServiceEnabled(context)
+      ThinkFirstMonitorService.isRunning
+    }
+
+    AsyncFunction("startMonitoring") {
+      ThinkFirstMonitorService.start(context)
+    }
+
+    AsyncFunction("stopMonitoring") {
+      ThinkFirstMonitorService.stop(context)
     }
 
     AsyncFunction("syncProtectedApps") { rulesJson: String ->
-      LockRuleStore.syncRules(context, rulesJson)
+      val saved = LockRuleStore.syncRules(context, rulesJson)
+      if (saved) {
+        ThinkFirstMonitorService.syncServiceState(context)
+      }
+      saved
     }
 
     AsyncFunction("syncSchedule") { scheduleJson: String ->
@@ -50,27 +63,41 @@ class ThinkFirstLockModule : Module() {
       queryLaunchableApps(context)
     }
 
-    AsyncFunction("openAccessibilitySettings") {
-      val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
-      context.startActivity(intent)
-      true
+    AsyncFunction("openUsageAccessSettings") {
+      openSettingsWithFallback(
+        primary = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          Intent(
+            Settings.ACTION_USAGE_ACCESS_SETTINGS,
+            Uri.parse("package:${context.packageName}"),
+          )
+        } else {
+          Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+        },
+        fallback = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+      )
     }
 
     AsyncFunction("openOverlaySettings") {
-      val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      val primary = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
         Intent(
           Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
           Uri.parse("package:${context.packageName}"),
         )
       } else {
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-      }.apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        Intent(
+          Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          Uri.parse("package:${context.packageName}"),
+        )
       }
-      context.startActivity(intent)
-      true
+      val fallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+      } else {
+        Intent(
+          Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          Uri.parse("package:${context.packageName}"),
+        )
+      }
+      openSettingsWithFallback(primary, fallback)
     }
 
     AsyncFunction("launchApp") { packageName: String ->
@@ -94,27 +121,20 @@ class ThinkFirstLockModule : Module() {
     }
   }
 
-  private fun isAccessibilityServiceEnabled(ctx: Context): Boolean {
-    if (ThinkFirstAccessibilityService.isRunning) return true
-
-    val enabledServices = try {
-      Settings.Secure.getString(
-        ctx.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-      )
+  private fun openSettingsWithFallback(primary: Intent, fallback: Intent): Boolean {
+    return try {
+      primary.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(primary)
+      true
     } catch (_: Exception) {
-      null
-    } ?: return false
-
-    val serviceClassName = ThinkFirstAccessibilityService::class.java.name
-    val fullComponent = "${ctx.packageName}/$serviceClassName".lowercase(Locale.ROOT)
-    val shortComponent = "${ctx.packageName}/.${ThinkFirstAccessibilityService::class.java.simpleName}"
-      .lowercase(Locale.ROOT)
-
-    return enabledServices
-      .split(':')
-      .map { it.trim().lowercase(Locale.ROOT) }
-      .any { it == fullComponent || it == shortComponent }
+      try {
+        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(fallback)
+        true
+      } catch (_: Exception) {
+        false
+      }
+    }
   }
 
   private fun queryLaunchableApps(ctx: Context): List<Map<String, String>> {

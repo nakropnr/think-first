@@ -149,9 +149,10 @@ export interface SuggestedApp {
 
 /**
  * Native Android app-lock permission status
+ * (UsageStatsManager + Display Over Other Apps — no AccessibilityService)
  */
 export interface AppLockPermissions {
-  accessibilityEnabled: boolean;
+  usageStatsGranted: boolean;
   overlayPermissionGranted: boolean;
   canDetectApps: boolean;
   isNativeSupported: boolean;

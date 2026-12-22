@@ -15,7 +15,7 @@ data class LockRule(
 /**
  * Synchronous SharedPreferences store for protected-app rules and schedule.
  *
- * Read directly from ThinkFirstAccessibilityService.onAccessibilityEvent
+ * Read directly from ThinkFirstMonitorService's foreground poll loop
  * so interception works reliably (<5ms) even when the React Native JS
  * runtime is backgrounded or killed.
  */
@@ -42,6 +42,30 @@ object LockRuleStore {
     JSONObject(scheduleJson)
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     return prefs.edit().putString(KEY_SCHEDULE_JSON, scheduleJson).commit()
+  }
+
+  /**
+   * Returns true if at least one app is currently marked isProtected = true.
+   */
+  fun hasProtectedApps(context: Context): Boolean {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val rawJson = prefs.getString(KEY_RULES_JSON, null) ?: return false
+
+    val root = try {
+      JSONObject(rawJson)
+    } catch (_: Exception) {
+      return false
+    }
+
+    val keys = root.keys()
+    while (keys.hasNext()) {
+      val key = keys.next()
+      val entry = root.optJSONObject(key)
+      if (entry != null && entry.optBoolean("isProtected", false)) {
+        return true
+      }
+    }
+    return false
   }
 
   /**

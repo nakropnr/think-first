@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import {
   __setNativeModuleForTesting,
   checkPermissions,
@@ -9,9 +12,14 @@ import {
   isMonitoringActive,
   isNativeModuleAvailable,
   launchApp,
-  openAccessibilitySettings,
+  openOverlaySettings,
+  openUsageAccessSettings,
   serializeLockRules,
+  serializeSchedule,
+  startMonitoring,
+  stopMonitoring,
   syncProtectedApps,
+  syncProtectionSchedule,
 } from '@/src/services/app-lock.service';
 import { StorageService } from '@/src/services/storage.service';
 import { useAppsStore } from '@/src/stores/apps.store';
@@ -23,21 +31,28 @@ test('AppLockService returns safe fallbacks when native module is unavailable (W
   assert.equal(isNativeModuleAvailable(), false);
   assert.equal(isMonitoringActive(), false);
   assert.deepEqual(await checkPermissions(), {
-    accessibilityEnabled: false,
+    usageStatsGranted: false,
     overlayPermissionGranted: false,
     canDetectApps: false,
     isNativeSupported: false,
   });
   assert.deepEqual(await getInstalledApps(), []);
+  assert.equal(await startMonitoring(), false);
+  assert.equal(await stopMonitoring(), false);
   assert.equal(await syncProtectedApps([]), false);
-  assert.equal(await openAccessibilitySettings(), false);
+  assert.equal(
+    await syncProtectionSchedule({ enabled: true, startMinutes: 540, endMinutes: 1020 }),
+    false
+  );
+  assert.equal(await openUsageAccessSettings(), false);
+  assert.equal(await openOverlaySettings(), false);
   assert.equal(await launchApp('com.instagram.android'), false);
   assert.equal(await goToHome(), false);
 
   __setNativeModuleForTesting(undefined);
 });
 
-test('serializeLockRules normalizes package names and preserves lock state', () => {
+test('serializeLockRules and serializeSchedule normalize contracts for Kotlin LockRuleStore', () => {
   const json = serializeLockRules([
     {
       id: 'app_1',
@@ -70,29 +85,54 @@ test('serializeLockRules normalizes package names and preserves lock state', () 
     isProtected: true,
     unlockUntil: 1700000000000,
   });
+
+  const scheduleJson = serializeSchedule({
+    enabled: true,
+    startMinutes: 540.9,
+    endMinutes: 1020.2,
+  });
+  assert.deepEqual(JSON.parse(scheduleJson), {
+    enabled: true,
+    startMinutes: 540,
+    endMinutes: 1020,
+  });
 });
 
 test('AppLockService delegates to native module and syncs rules from useAppsStore', async () => {
   const syncedPayloads: string[] = [];
+  const syncedSchedules: string[] = [];
   const launchedPackages: string[] = [];
   let wentHomeCount = 0;
+  let monitoring = false;
 
   const mockNative: ThinkFirstLockNativeModule = {
     checkPermissions: async () => ({
-      accessibilityEnabled: true,
-      overlayPermissionGranted: false,
+      usageStatsGranted: true,
+      overlayPermissionGranted: true,
       canDetectApps: true,
       isNativeSupported: true,
     }),
-    isMonitoringActive: () => true,
+    isMonitoringActive: () => monitoring,
+    startMonitoring: async () => {
+      monitoring = true;
+      return true;
+    },
+    stopMonitoring: async () => {
+      monitoring = false;
+      return true;
+    },
     syncProtectedApps: async (rulesJson: string) => {
       syncedPayloads.push(rulesJson);
+      return true;
+    },
+    syncSchedule: async (scheduleJson: string) => {
+      syncedSchedules.push(scheduleJson);
       return true;
     },
     getInstalledApps: async () => [
       { name: 'YouTube', packageName: 'com.google.android.youtube' },
     ],
-    openAccessibilitySettings: async () => true,
+    openUsageAccessSettings: async () => true,
     openOverlaySettings: async () => true,
     launchApp: async (pkg: string) => {
       launchedPackages.push(pkg);
@@ -111,16 +151,26 @@ test('AppLockService delegates to native module and syncs rules from useAppsStor
     await useAppsStore.getState().loadApps();
 
     assert.equal(isNativeModuleAvailable(), true);
+    assert.equal(isMonitoringActive(), false);
+    assert.equal(await startMonitoring(), true);
     assert.equal(isMonitoringActive(), true);
     assert.deepEqual(await checkPermissions(), {
-      accessibilityEnabled: true,
-      overlayPermissionGranted: false,
+      usageStatsGranted: true,
+      overlayPermissionGranted: true,
       canDetectApps: true,
       isNativeSupported: true,
     });
     assert.deepEqual(await getInstalledApps(), [
       { name: 'YouTube', packageName: 'com.google.android.youtube' },
     ]);
+    assert.equal(await openUsageAccessSettings(), true);
+    assert.equal(await openOverlaySettings(), true);
+
+    assert.equal(
+      await syncProtectionSchedule({ enabled: true, startMinutes: 540, endMinutes: 1020 }),
+      true
+    );
+    assert.equal(syncedSchedules.length, 1);
 
     // Adding and unlocking an app must sync updated unlockUntil to native store
     await useAppsStore.getState().addApp({
@@ -149,6 +199,9 @@ test('AppLockService delegates to native module and syncs rules from useAppsStor
 
     assert.equal(await goToHome(), true);
     assert.equal(wentHomeCount, 1);
+
+    assert.equal(await stopMonitoring(), true);
+    assert.equal(isMonitoringActive(), false);
   } finally {
     __setNativeModuleForTesting(undefined);
   }
@@ -204,4 +257,27 @@ test('withThinkFirstLock Config Plugin injects <queries> launcher intent and sin
     result.modResults.manifest.application[0].activity[0].$['android:launchMode'],
     'singleTask'
   );
+});
+
+test('think-first-lock AndroidManifest uses UsageStats + Foreground Service without AccessibilityService', () => {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const manifestPath = path.resolve(
+    currentDir,
+    '../../modules/think-first-lock/android/src/main/AndroidManifest.xml'
+  );
+  const manifestXml = fs.readFileSync(manifestPath, 'utf8');
+
+  // Required UsageStats + Overlay + Android 14+ specialUse FGS entries
+  assert.match(manifestXml, /android\.permission\.PACKAGE_USAGE_STATS/);
+  assert.match(manifestXml, /android\.permission\.SYSTEM_ALERT_WINDOW/);
+  assert.match(manifestXml, /android\.permission\.FOREGROUND_SERVICE/);
+  assert.match(manifestXml, /android\.permission\.FOREGROUND_SERVICE_SPECIAL_USE/);
+  assert.match(manifestXml, /ThinkFirstMonitorService/);
+  assert.match(manifestXml, /android:foregroundServiceType="specialUse"/);
+  assert.match(manifestXml, /PROPERTY_SPECIAL_USE_FGS_SUBTYPE/);
+  assert.match(manifestXml, /BootReceiver/);
+
+  // Regression guard: AccessibilityService must NOT be declared (banking-app safe)
+  assert.doesNotMatch(manifestXml, /BIND_ACCESSIBILITY_SERVICE/);
+  assert.doesNotMatch(manifestXml, /AccessibilityService/);
 });

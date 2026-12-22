@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 
 export interface NativeAppLockPermissions {
-  accessibilityEnabled: boolean;
+  usageStatsGranted: boolean;
   overlayPermissionGranted: boolean;
   canDetectApps: boolean;
   isNativeSupported: boolean;
@@ -15,10 +15,12 @@ export interface NativeInstalledApp {
 export interface ThinkFirstLockNativeModule {
   checkPermissions(): Promise<NativeAppLockPermissions>;
   isMonitoringActive(): boolean;
+  startMonitoring?(): Promise<boolean>;
+  stopMonitoring?(): Promise<boolean>;
   syncProtectedApps(rulesJson: string): Promise<boolean>;
   syncSchedule?(scheduleJson: string): Promise<boolean>;
   getInstalledApps(): Promise<NativeInstalledApp[]>;
-  openAccessibilitySettings(): Promise<boolean>;
+  openUsageAccessSettings(): Promise<boolean>;
   openOverlaySettings(): Promise<boolean>;
   launchApp(packageName: string): Promise<boolean>;
   goToHome(): Promise<boolean>;

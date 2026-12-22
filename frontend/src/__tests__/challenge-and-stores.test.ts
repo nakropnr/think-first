@@ -261,8 +261,8 @@ test('Phase 4 settings (theme, haptics, schedule) persist and sync schedule nati
   const syncedSchedules: string[] = [];
   const mockNative: ThinkFirstLockNativeModule = {
     checkPermissions: async () => ({
-      accessibilityEnabled: true,
-      overlayPermissionGranted: false,
+      usageStatsGranted: true,
+      overlayPermissionGranted: true,
       canDetectApps: true,
       isNativeSupported: true,
     }),
@@ -273,7 +273,7 @@ test('Phase 4 settings (theme, haptics, schedule) persist and sync schedule nati
       return true;
     },
     getInstalledApps: async () => [],
-    openAccessibilitySettings: async () => true,
+    openUsageAccessSettings: async () => true,
     openOverlaySettings: async () => true,
     launchApp: async () => true,
     goToHome: async () => true,

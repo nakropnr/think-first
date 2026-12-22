@@ -28,7 +28,7 @@ The goal is not to permanently block apps, but to make users ask: "Do I really n
 - **State Management**: Zustand (lightweight, TypeScript-first)
 - **Storage**: AsyncStorage (via @/src/utils/storage wrapper)
 - **Icons**: @expo/vector-icons (MaterialIcons)
-- **App Detection**: Local Expo Module (`frontend/modules/think-first-lock/`) with Kotlin `AccessibilityService` + Expo Config Plugin (Milestone 5 — Android-first, requires dev/native build)
+- **App Detection**: Local Expo Module (`frontend/modules/think-first-lock/`) with Kotlin `UsageStatsManager` + `specialUse` Foreground Service + `SYSTEM_ALERT_WINDOW` + Expo Config Plugin (Milestone 5 — Android-first, banking-app friendly with zero `AccessibilityService` usage)
 
 ### Architecture
 - **Pattern**: MVVM (Model-View-ViewModel)
@@ -80,13 +80,14 @@ The goal is not to permanently block apps, but to make users ask: "Do I really n
 
 ### Milestone 5: App Detection (Local Expo Module + Config Plugin Implemented)
 - Local Kotlin Expo Module (`frontend/modules/think-first-lock/`) autolinked automatically:
-  - `ThinkFirstAccessibilityService` (`TYPE_WINDOW_STATE_CHANGED` package name only, `canRetrieveWindowContent="false"`, loop guards for self/SystemUI/Settings/launcher/IME)
-  - `LockRuleStore` synchronous `SharedPreferences` rule store (`<5ms` check when JS sleeps)
-  - `ThinkFirstLockModule` exposing permissions, rule sync, launchable installed apps (`<queries>` launcher intent), `launchApp`, and `goToHome`
+  - `ThinkFirstMonitorService` (`UsageStatsManager` foreground polling every ~450ms while screen is on, paused automatically on `ACTION_SCREEN_OFF`, Android 14+ `specialUse` foreground service, loop guards for self/SystemUI/Settings/launcher/IME, zero `AccessibilityService` usage so banking/finance apps stay unaffected)
+  - `BootReceiver` auto-restarting protection after device reboot when permissions and protected apps exist
+  - `LockRuleStore` synchronous `SharedPreferences` rule & schedule store (`<5ms` check when JS sleeps)
+  - `ThinkFirstLockModule` exposing Usage Access & Overlay permissions, monitor start/stop, rule/schedule sync, launchable installed apps (`<queries>` launcher intent), `launchApp`, and `goToHome`
 - Expo Config Plugin (`frontend/plugins/withThinkFirstLock.js`) registered in `frontend/app.json` (`<queries>` launcher intent + `MainActivity` `launchMode="singleTask"`)
-- Prominent in-app Accessibility disclosure modal (`AccessibilityDisclosureModal`) + Apps/Settings permission banners + installed-apps picker
+- Two-step in-app permission setup modal (`AppLockSetupModal`) + Apps/Settings permission status banners + installed-apps picker
 - Safe Web / iOS / Expo Go fallback preserved (`▶️ Test Lock` button continues working without native modules)
-- Requires Android SDK / dev build (`npx expo run:android`) for physical/emulator end-to-end testing
+- Requires Android dev/preview build (EAS Cloud Build or `npx expo run:android`) for physical/emulator end-to-end testing
 
 ### Milestone 6: Motivational Dashboard
 - Time-based greeting (morning/afternoon/evening/late night)
@@ -232,9 +233,9 @@ frontend/
 
 ### Native Build & Verification Path (Android)
 1. Implement local Expo Module (`frontend/modules/think-first-lock/`) + Config Plugin in `frontend/app.json`
-2. Build and install on emulator or physical Android device (`npx expo run:android`)
-3. User reviews prominent disclosure and grants Accessibility Service permission
-4. App detection intercepts protected package launches natively via `SharedPreferences` sync
+2. Build and install on emulator or physical Android device (EAS Cloud Build `npm run build:android:preview` or `npx expo run:android`)
+3. User completes 2-step setup granting Usage Access (`PACKAGE_USAGE_STATS`) and Display Over Other Apps (`SYSTEM_ALERT_WINDOW`)
+4. Foreground service (`ThinkFirstMonitorService`) intercepts protected package launches natively via `SharedPreferences` sync without using `AccessibilityService`
 
 ---
 
@@ -242,7 +243,7 @@ frontend/
 
 ### Why React Native + Local Expo Module (Android-first)?
 - Expo/React Native enables fast UI iteration and Web preview
-- A local Expo Module in Kotlin handles background `AccessibilityService` interception natively without relying on unmaintained third-party RN wrappers
+- A local Expo Module in Kotlin handles `UsageStatsManager` + Foreground Service interception natively without relying on unmaintained third-party RN wrappers or `AccessibilityService` (avoiding conflicts with banking/finance apps)
 - v1 targets Android first (iOS `FamilyControls` system shields do not support embedding custom interactive math keyboards)
 
 ### Why Zustand (not Redux)?

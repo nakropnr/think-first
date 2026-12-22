@@ -6,7 +6,7 @@
  * - Unlock duration (5/10/15/30 min) & Cooldown duration (3/5/10/15 min)
  * - Scheduled protection window (daytime or overnight)
  * - Appearance (Light / Dark / System) & Haptic feedback
- * - Android Accessibility Service permission (native builds)
+ * - Android Usage Access & Overlay permissions (native builds)
  * - Reset statistics & Clear all data
  */
 
@@ -39,9 +39,10 @@ import { HapticsService } from '@/src/services/haptics.service';
 import { formatMinutesOfDay } from '@/src/services/time.service';
 import {
   checkPermissions,
-  openAccessibilitySettings,
+  openOverlaySettings,
+  openUsageAccessSettings,
 } from '@/src/services/app-lock.service';
-import { AccessibilityDisclosureModal } from '@/src/components/AccessibilityDisclosureModal';
+import { AppLockSetupModal } from '@/src/components/AppLockSetupModal';
 import { AppLockPermissions, Difficulty, ThemeMode } from '@/src/types';
 
 interface OptionItem<T> {
@@ -119,7 +120,7 @@ export default function SettingsScreen() {
   const [modalType, setModalType] = useState<PickerModalType>(null);
   const [confirmModal, setConfirmModal] = useState<'stats' | 'all' | null>(null);
   const [permissions, setPermissions] = useState<AppLockPermissions | null>(null);
-  const [showDisclosureModal, setShowDisclosureModal] = useState(false);
+  const [showSetupModal, setShowSetupModal] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -140,9 +141,12 @@ export default function SettingsScreen() {
     };
   }, []);
 
-  const handleOpenAccessibilitySettings = async () => {
-    setShowDisclosureModal(false);
-    await openAccessibilitySettings();
+  const handleOpenUsageAccessSettings = async () => {
+    await openUsageAccessSettings();
+  };
+
+  const handleOpenOverlaySettings = async () => {
+    await openOverlaySettings();
   };
 
   const handleSelect = async (value: any) => {
@@ -376,13 +380,22 @@ export default function SettingsScreen() {
             <Text style={styles.sectionTitle}>App Interception</Text>
             <View style={styles.section}>
               <SettingRow
-                icon="shield"
-                label="Accessibility Service"
-                value={permissions.accessibilityEnabled ? 'Active' : 'Not Enabled'}
-                onPress={() => setShowDisclosureModal(true)}
+                icon="bar-chart"
+                label="Usage Access"
+                value={permissions.usageStatsGranted ? 'Granted' : 'Not Granted'}
+                onPress={() => setShowSetupModal(true)}
                 colors={colors}
                 styles={styles}
-                testID="setting-accessibility"
+                testID="setting-usage-access"
+              />
+              <SettingRow
+                icon="layers"
+                label="Display Over Other Apps"
+                value={permissions.overlayPermissionGranted ? 'Granted' : 'Not Granted'}
+                onPress={() => setShowSetupModal(true)}
+                colors={colors}
+                styles={styles}
+                testID="setting-overlay-permission"
               />
             </View>
           </>
@@ -527,10 +540,12 @@ export default function SettingsScreen() {
         </View>
       </Modal>
 
-      <AccessibilityDisclosureModal
-        visible={showDisclosureModal}
-        onCancel={() => setShowDisclosureModal(false)}
-        onContinue={handleOpenAccessibilitySettings}
+      <AppLockSetupModal
+        visible={showSetupModal}
+        permissions={permissions}
+        onClose={() => setShowSetupModal(false)}
+        onGrantUsageAccess={handleOpenUsageAccessSettings}
+        onGrantOverlay={handleOpenOverlaySettings}
       />
     </SafeAreaView>
   );

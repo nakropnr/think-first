@@ -2,8 +2,12 @@
  * App Lock Service (Milestone 5 — Native Android Bridge + Safe Fallback)
  *
  * Bridges Think First's JS state to the local `think-first-lock` Expo Module
- * on Android dev/production builds while preserving safe no-op fallbacks on
- * Web, iOS, and Expo Go so the manual "▶️ Test Lock" flow keeps working.
+ * on Android dev/production builds (UsageStatsManager + Foreground Service +
+ * Display Over Other Apps, with zero AccessibilityService usage so banking
+ * and finance apps stay unaffected).
+ *
+ * Preserves safe no-op fallbacks on Web, iOS, and Expo Go so the manual
+ * "▶️ Test Lock" flow keeps working everywhere.
  */
 
 import { Platform } from 'react-native';
@@ -25,7 +29,7 @@ export interface NativeLockRuleEntry {
 }
 
 const FALLBACK_PERMISSIONS: AppLockPermissions = {
-  accessibilityEnabled: false,
+  usageStatsGranted: false,
   overlayPermissionGranted: false,
   canDetectApps: false,
   isNativeSupported: false,
@@ -96,7 +100,7 @@ export function isNativeModuleAvailable(): boolean {
 }
 
 /**
- * Query Android AccessibilityService and overlay permission status.
+ * Query Android Usage Access and Display Over Other Apps permission status.
  * Always resolves safely to all-false on Web, iOS, and Expo Go.
  */
 export async function checkPermissions(): Promise<AppLockPermissions> {
@@ -108,7 +112,7 @@ export async function checkPermissions(): Promise<AppLockPermissions> {
   try {
     const result = await nativeModule.checkPermissions();
     return {
-      accessibilityEnabled: Boolean(result.accessibilityEnabled),
+      usageStatsGranted: Boolean(result.usageStatsGranted),
       overlayPermissionGranted: Boolean(result.overlayPermissionGranted),
       canDetectApps: Boolean(result.canDetectApps),
       isNativeSupported: Boolean(result.isNativeSupported),
@@ -120,7 +124,7 @@ export async function checkPermissions(): Promise<AppLockPermissions> {
 }
 
 /**
- * Synchronously check whether the Android AccessibilityService is active.
+ * Synchronously check whether the Android foreground monitor service is active.
  */
 export function isMonitoringActive(): boolean {
   const nativeModule = getNativeModule();
@@ -136,8 +140,42 @@ export function isMonitoringActive(): boolean {
 }
 
 /**
+ * Explicitly start the Android foreground monitor service (when permissions are granted).
+ */
+export async function startMonitoring(): Promise<boolean> {
+  const nativeModule = getNativeModule();
+  if (!nativeModule || typeof nativeModule.startMonitoring !== 'function') {
+    return false;
+  }
+
+  try {
+    return await nativeModule.startMonitoring();
+  } catch (error) {
+    console.warn('[AppLockService] startMonitoring failed:', error);
+    return false;
+  }
+}
+
+/**
+ * Stop the Android foreground monitor service.
+ */
+export async function stopMonitoring(): Promise<boolean> {
+  const nativeModule = getNativeModule();
+  if (!nativeModule || typeof nativeModule.stopMonitoring !== 'function') {
+    return false;
+  }
+
+  try {
+    return await nativeModule.stopMonitoring();
+  } catch (error) {
+    console.warn('[AppLockService] stopMonitoring failed:', error);
+    return false;
+  }
+}
+
+/**
  * Sync protected package rules into Android SharedPreferences so
- * AccessibilityService evaluates lock state natively even when JS sleeps.
+ * ThinkFirstMonitorService evaluates lock state natively even when JS sleeps.
  */
 export async function syncProtectedApps(apps: ProtectedApp[]): Promise<boolean> {
   const nativeModule = getNativeModule();
@@ -155,7 +193,7 @@ export async function syncProtectedApps(apps: ProtectedApp[]): Promise<boolean> 
 
 /**
  * Sync protection schedule window to Android SharedPreferences so
- * AccessibilityService enforces quiet/focus hours natively.
+ * ThinkFirstMonitorService enforces quiet/focus hours natively.
  */
 export async function syncProtectionSchedule(
   schedule: ProtectionSchedule
@@ -202,19 +240,19 @@ export async function getInstalledApps(): Promise<InstalledApp[]> {
 }
 
 /**
- * Open Android's Accessibility Settings screen.
- * Callers must display the prominent disclosure modal first.
+ * Open Android's Usage Access Settings screen so the user can grant
+ * PACKAGE_USAGE_STATS to Think First.
  */
-export async function openAccessibilitySettings(): Promise<boolean> {
+export async function openUsageAccessSettings(): Promise<boolean> {
   const nativeModule = getNativeModule();
   if (!nativeModule) {
     return false;
   }
 
   try {
-    return await nativeModule.openAccessibilitySettings();
+    return await nativeModule.openUsageAccessSettings();
   } catch (error) {
-    console.warn('[AppLockService] openAccessibilitySettings failed:', error);
+    console.warn('[AppLockService] openUsageAccessSettings failed:', error);
     return false;
   }
 }
@@ -275,10 +313,12 @@ export const AppLockService = {
   isNativeModuleAvailable,
   checkPermissions,
   isMonitoringActive,
+  startMonitoring,
+  stopMonitoring,
   syncProtectedApps,
   syncProtectionSchedule,
   getInstalledApps,
-  openAccessibilitySettings,
+  openUsageAccessSettings,
   openOverlaySettings,
   launchApp,
   goToHome,

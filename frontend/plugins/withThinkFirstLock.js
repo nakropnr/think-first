@@ -25,7 +25,12 @@ function hasLauncherQuery(queriesList) {
  * `npx expo prebuild --clean`:
  * 1. Declares `<queries>` launcher intent (avoids QUERY_ALL_PACKAGES).
  * 2. Sets `MainActivity` to `android:launchMode="singleTask"` so
- *    AccessibilityService deep links reuse the single activity cleanly.
+ *    ThinkFirstMonitorService deep links reuse the single activity cleanly.
+ *
+ * Note: UsageStats + Overlay + Foreground Service permissions and
+ * ThinkFirstMonitorService are declared in the local `think-first-lock`
+ * Android library manifest and merged automatically by Gradle (with zero
+ * AccessibilityService usage, keeping banking/finance apps unaffected).
  */
 function withThinkFirstLock(config) {
   return withAndroidManifest(config, (modConfig) => {

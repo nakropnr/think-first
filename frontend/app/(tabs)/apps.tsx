@@ -2,7 +2,7 @@
  * Apps Screen - Protected Apps Management (Milestone 2 + 5 + Phase 4)
  * 
  * Users can:
- * - Enable native Android Accessibility Service auto-blocking
+ * - Enable native Android auto-blocking (Usage Access + Display Over Other Apps)
  * - Browse suggested apps and installed Android device apps
  * - Toggle protection on/off, view daily block count & active unlock timers
  * - Search/filter apps and add custom apps manually
@@ -40,9 +40,10 @@ import { HapticsService } from '@/src/services/haptics.service';
 import {
   checkPermissions,
   getInstalledApps,
-  openAccessibilitySettings,
+  openOverlaySettings,
+  openUsageAccessSettings,
 } from '@/src/services/app-lock.service';
-import { AccessibilityDisclosureModal } from '@/src/components/AccessibilityDisclosureModal';
+import { AppLockSetupModal } from '@/src/components/AppLockSetupModal';
 import { useRouter } from 'expo-router';
 
 function generateId(): string {
@@ -66,7 +67,7 @@ export default function AppsScreen() {
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [permissions, setPermissions] = useState<AppLockPermissions | null>(null);
   const [installedApps, setInstalledApps] = useState<InstalledApp[]>([]);
-  const [showDisclosureModal, setShowDisclosureModal] = useState(false);
+  const [showSetupModal, setShowSetupModal] = useState(false);
 
   // Check native Android permissions and installed apps on mount & foreground return
   useEffect(() => {
@@ -179,9 +180,12 @@ export default function AppsScreen() {
     await addApp(newApp);
   };
 
-  const handleOpenAccessibilitySettings = async () => {
-    setShowDisclosureModal(false);
-    await openAccessibilitySettings();
+  const handleOpenUsageAccessSettings = async () => {
+    await openUsageAccessSettings();
+  };
+
+  const handleOpenOverlaySettings = async () => {
+    await openOverlaySettings();
   };
 
   const handleAddCustom = async () => {
@@ -278,7 +282,7 @@ export default function AppsScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Native Android Auto-Blocking Status Banner */}
-        {permissions?.isNativeSupported && !permissions.accessibilityEnabled && (
+        {permissions?.isNativeSupported && !permissions.canDetectApps && (
           <View style={styles.permissionBanner} testID="enable-auto-block-card">
             <View style={styles.permissionBannerHeader}>
               <MaterialIcons name="shield" size={24} color={colors.warning} />
@@ -287,13 +291,15 @@ export default function AppsScreen() {
                   Enable Automatic App Blocking
                 </Text>
                 <Text style={styles.permissionBannerSubtitle}>
-                  Grant Accessibility Service permission so Think First intercepts protected apps automatically.
+                  {permissions.usageStatsGranted || permissions.overlayPermissionGranted
+                    ? '1 of 2 permissions granted — finish setup to start automatic blocking.'
+                    : 'Grant Usage Access and Display over other apps to intercept protected apps automatically (banking-app friendly).'}
                 </Text>
               </View>
             </View>
             <TouchableOpacity
               style={styles.permissionBannerButton}
-              onPress={() => setShowDisclosureModal(true)}
+              onPress={() => setShowSetupModal(true)}
               testID="enable-auto-block-button"
             >
               <Text style={styles.permissionBannerButtonText}>Set Up Protection</Text>
@@ -301,7 +307,7 @@ export default function AppsScreen() {
           </View>
         )}
 
-        {permissions?.isNativeSupported && permissions.accessibilityEnabled && (
+        {permissions?.isNativeSupported && permissions.canDetectApps && (
           <View style={styles.activeBanner} testID="auto-block-active-badge">
             <MaterialIcons name="verified-user" size={18} color={colors.success} />
             <Text style={styles.activeBannerText}>
@@ -501,10 +507,12 @@ export default function AppsScreen() {
         </View>
       </Modal>
 
-      <AccessibilityDisclosureModal
-        visible={showDisclosureModal}
-        onCancel={() => setShowDisclosureModal(false)}
-        onContinue={handleOpenAccessibilitySettings}
+      <AppLockSetupModal
+        visible={showSetupModal}
+        permissions={permissions}
+        onClose={() => setShowSetupModal(false)}
+        onGrantUsageAccess={handleOpenUsageAccessSettings}
+        onGrantOverlay={handleOpenOverlaySettings}
       />
     </SafeAreaView>
   );
