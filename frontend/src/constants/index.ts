@@ -260,3 +260,9 @@ export const TIMING = {
   ANIMATION_DURATION: 200,       // Standard animation duration
   SUCCESS_MESSAGE_DURATION: 1500, // How long to show success message
 };
+
+/**
+ * Public Privacy Policy URL (hosted via GitHub Pages from docs/privacy-policy.html)
+ */
+export const PRIVACY_POLICY_URL =
+  'https://nakropnr.github.io/think-first/privacy-policy.html';

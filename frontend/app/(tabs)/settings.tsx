@@ -20,6 +20,7 @@ import {
   Modal,
   Switch,
   AppState,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -29,6 +30,7 @@ import {
   Typography,
   Spacing,
   BorderRadius,
+  PRIVACY_POLICY_URL,
 } from '@/src/constants';
 import { useTheme } from '@/src/hooks/use-theme';
 import { useSettingsStore } from '@/src/stores/settings.store';
@@ -499,6 +501,17 @@ export default function SettingsScreen() {
               Ask yourself: &quot;Do I really need to open this app?&quot;
             </Text>
           </View>
+          <SettingRow
+            icon="privacy-tip"
+            label="Privacy Policy"
+            value="100% Offline"
+            onPress={() => {
+              void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {});
+            }}
+            colors={colors}
+            styles={styles}
+            testID="setting-privacy-policy"
+          />
         </View>
 
         {/* Note about native features (shown on Web / Expo Go) */}

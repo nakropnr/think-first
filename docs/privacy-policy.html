@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — Think First</title>
+  <style>
+    :root {
+      --bg: #FDF9F6;
+      --card: #FFFFFF;
+      --text: #2B3538;
+      --muted: #5F6B6E;
+      --accent: #7A8F7C;
+      --border: #E8E2DC;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 32px 16px 64px;
+    }
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 36px 32px;
+      box-shadow: 0 4px 20px rgba(43, 53, 56, 0.04);
+    }
+    .eyebrow {
+      font-size: 0.8rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 1.9rem;
+      line-height: 1.25;
+    }
+    .updated {
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin: 0 0 24px;
+    }
+    .summary {
+      background: var(--bg);
+      border-left: 4px solid var(--accent);
+      border-radius: 8px;
+      padding: 16px 18px;
+      margin-bottom: 28px;
+      font-size: 0.96rem;
+    }
+    h2 {
+      font-size: 1.2rem;
+      margin: 28px 0 10px;
+    }
+    p, li {
+      color: var(--muted);
+      font-size: 0.97rem;
+    }
+    ul {
+      padding-left: 20px;
+    }
+    li {
+      margin-bottom: 8px;
+    }
+    code {
+      background: var(--bg);
+      color: var(--text);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 0.88em;
+    }
+    a {
+      color: var(--text);
+      text-decoration-color: var(--accent);
+    }
+    footer {
+      margin-top: 36px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="eyebrow">Think First</div>
+    <h1>Privacy Policy</h1>
+    <p class="updated">Effective Date: December 25, 2026</p>
+
+    <div class="summary">
+      <strong>Short version:</strong> Think First is a 100% offline app. We do not collect, store, track, sell, or transmit any personal data, usage history, screen contents, or analytics to any server or third party.
+    </div>
+
+    <h2>1. Data We Collect</h2>
+    <p>
+      <strong>None.</strong> Think First operates entirely on your device with no backend server, no user accounts, no advertising SDKs, and no third-party analytics or tracking libraries.
+    </p>
+    <p>
+      All configuration and habit progress — including your chosen protected apps, math difficulty, unlock/cooldown timers, schedules, streaks, and daily block statistics — are stored locally on your device using Android local storage and never leave your phone.
+    </p>
+
+    <h2>2. Android Permissions and How They Are Used</h2>
+    <p>
+      To block distracting apps that you explicitly choose, Think First requests standard Android permissions that are evaluated strictly on-device:
+    </p>
+    <ul>
+      <li>
+        <strong>Usage Access (<code>PACKAGE_USAGE_STATS</code>):</strong> Used locally to check the package name of the currently active foreground app so Think First can trigger your math challenge when you open an app you chose to protect. App usage history is never logged to a server or shared.
+      </li>
+      <li>
+        <strong>Display Over Other Apps (<code>SYSTEM_ALERT_WINDOW</code>):</strong> Used so Think First can present the math challenge screen immediately over a protected app when it opens.
+      </li>
+      <li>
+        <strong>Foreground Service (<code>FOREGROUND_SERVICE_SPECIAL_USE</code>) &amp; Notifications (<code>POST_NOTIFICATIONS</code>):</strong> Runs a lightweight local monitor service while your screen is on (automatically paused when your screen turns off) with a quiet status notification so protection stays active.
+      </li>
+      <li>
+        <strong>Installed Launchable Apps Query (<code>&lt;queries&gt;</code>):</strong> Used only to display your launchable apps in the in-app picker so you can select which apps to protect. Think First does not request <code>QUERY_ALL_PACKAGES</code> and never uploads your app list.
+      </li>
+      <li>
+        <strong>No Accessibility Service:</strong> Think First does <em>not</em> use Android's Accessibility Service and never reads screen text, keystrokes, passwords, notifications, or contents inside other apps (including banking or finance apps).
+      </li>
+    </ul>
+
+    <h2>3. Data Retention &amp; Deletion</h2>
+    <p>
+      Because all data stays strictly on your device, you have complete control at any time:
+    </p>
+    <ul>
+      <li>Reset statistics or erase all stored app data anytime inside <strong>Settings &rarr; Data &rarr; Clear All Data</strong>.</li>
+      <li>Uninstalling Think First permanently removes all locally stored data from your device.</li>
+    </ul>
+
+    <h2>4. Third-Party Services &amp; Data Sharing</h2>
+    <p>
+      Think First does not integrate advertising networks, telemetry SDKs, or cloud databases, and does not share any data with third parties.
+    </p>
+
+    <h2>5. Children's Privacy</h2>
+    <p>
+      Think First does not knowingly collect personal information from anyone, including children under 13, because no personal data is collected at all.
+    </p>
+
+    <h2>6. Changes to This Policy</h2>
+    <p>
+      If Think First ever adds optional cloud or online features in the future, this policy will be updated clearly before those changes take effect.
+    </p>
+
+    <h2>7. Contact</h2>
+    <p>
+      If you have questions about this Privacy Policy or Think First's privacy practices, please open an issue or reach out via the project repository:
+      <a href="https://github.com/nakropnr/think-first">github.com/nakropnr/think-first</a>.
+    </p>
+
+    <footer>
+      &copy; 2026 Think First. All processing stays offline on your device.
+    </footer>
+  </main>
+</body>
+</html>

@@ -10,7 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.thinkfirst.app"
+      "bundleIdentifier": "com.thinkfirst.focus"
     },
     "android": {
       "adaptiveIcon": {
@@ -18,7 +18,8 @@
         "backgroundColor": "#FDF9F6"
       },
       "edgeToEdgeEnabled": true,
-      "package": "com.thinkfirst.app"
+      "package": "com.thinkfirst.focus",
+      "versionCode": 1
     },
     "web": {
       "bundler": "metro",

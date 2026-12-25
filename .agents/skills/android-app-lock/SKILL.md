@@ -46,7 +46,7 @@ Implements real Android app interception for **Think First** using **`UsageStats
 ## 3. Infinite-Loop Prevention Checklist
 
 When `ThinkFirstMonitorService` detects a foreground package via `UsageEvents` (`ACTIVITY_RESUMED`), **ignore** it if ANY of the following hold:
-- `packageName == "com.thinkfirst.app"` (Think First itself)
+- `packageName == applicationContext.packageName` (Think First itself, e.g., `com.thinkfirst.focus`)
 - `packageName == "android"`, `"com.android.systemui"`, `"com.android.permissioncontroller"`, `"com.google.android.permissioncontroller"`, or `packageName.startsWith("com.android.settings")`
 - `packageName` belongs to the current default home launcher or active input-method keyboard (IME) — otherwise the user cannot type their math answer on the lock screen!
 - `isProtected == false`, outside active schedule, or `unlockUntil > System.currentTimeMillis()`
