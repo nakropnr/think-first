@@ -35,13 +35,6 @@ registerHooks({
       };
     }
 
-    if (specifier === 'expo-secure-store') {
-      return {
-        shortCircuit: true,
-        url: pathToFileURL(path.join(testsDir, 'mocks', 'expo-secure-store.mjs')).href,
-      };
-    }
-
     if (specifier === 'react-native') {
       return {
         shortCircuit: true,

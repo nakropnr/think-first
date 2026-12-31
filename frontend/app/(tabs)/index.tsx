@@ -14,7 +14,7 @@
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
-import { useEffect, useState, useMemo } from 'react';
+import { useMemo } from 'react';
 import {
   ColorPalette,
   Typography,
@@ -25,6 +25,7 @@ import { useTheme } from '@/src/hooks/use-theme';
 import { useStatisticsStore } from '@/src/stores/statistics.store';
 import { useAppsStore } from '@/src/stores/apps.store';
 import { useSettingsStore } from '@/src/stores/settings.store';
+import { useLifecycleStore } from '@/src/stores/lifecycle.store';
 import { AppIcon } from '@/src/components/AppIcon';
 import { HapticsService } from '@/src/services/haptics.service';
 import {
@@ -89,31 +90,14 @@ export default function HomeScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const { stats, getSuccessRate } = useStatisticsStore();
-  const { apps, lockApp, checkAndUpdateTimers } = useAppsStore();
+  const { apps, lockApp } = useAppsStore();
   const { settings } = useSettingsStore();
-  const [currentTime, setCurrentTime] = useState(Date.now());
+  const currentTime = useLifecycleStore((state) => state.now);
 
   const handleRelockNow = async (appId: string) => {
     void HapticsService.selection(settings.hapticsEnabled);
     await lockApp(appId);
   };
-
-  const hasActiveTimers = useMemo(
-    () => apps.some((a) => a.unlockUntil !== null),
-    [apps]
-  );
-
-  // Tick every second only while at least one app has an active unlock timer
-  useEffect(() => {
-    if (!hasActiveTimers) return;
-
-    setCurrentTime(Date.now());
-    const interval = setInterval(() => {
-      setCurrentTime(Date.now());
-      void checkAndUpdateTimers();
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [hasActiveTimers, checkAndUpdateTimers]);
 
   // Compute derived values
   const protectedApps = useMemo(() => apps.filter((a) => a.isProtected), [apps]);
@@ -126,7 +110,7 @@ export default function HomeScreen() {
   );
   const successRate = getSuccessRate();
   const motivation = getMotivationalMessage(stats.blocksToday, stats.timeSavedMinutes);
-  const scheduleActiveNow = isWithinSchedule(settings.schedule);
+  const scheduleActiveNow = isWithinSchedule(settings.schedule, new Date(currentTime));
 
   // Build rolling 7-day activity chart dataset
   const weeklyBars = useMemo(() => {

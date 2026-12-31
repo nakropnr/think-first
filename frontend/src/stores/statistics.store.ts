@@ -17,12 +17,6 @@ import {
 
 const MAX_HISTORY_DAYS = 30;
 
-let writeQueue: Promise<void> = Promise.resolve();
-function enqueueWrite(task: () => Promise<void>): Promise<void> {
-  writeQueue = writeQueue.then(task, task);
-  return writeQueue;
-}
-
 function upsertDailyHistory(
   history: DailyStatEntry[],
   date: string,
@@ -63,9 +57,9 @@ interface StatisticsState {
   addTimeSaved: (minutes: number) => Promise<void>;
   /**
    * Reset daily stats if a new local day has started.
-   * Returns true if a rollover occurred so callers can reset daily per-app counts.
+   * Returns true if a rollover occurred so the App Lifecycle module can reset daily per-app counts.
    */
-  checkAndResetDaily: () => Promise<boolean>;
+  checkAndResetDaily: (now?: number) => Promise<boolean>;
   resetAllStats: () => Promise<void>;
   
   // Computed values
@@ -82,7 +76,7 @@ export const useStatisticsStore = create<StatisticsState>((set, get) => {
       nextStats = updater(state.stats);
       return { stats: nextStats };
     });
-    await enqueueWrite(() => StorageService.setStatistics(nextStats));
+    await StorageService.setStatistics(nextStats);
   };
 
   return {
@@ -180,15 +174,16 @@ export const useStatisticsStore = create<StatisticsState>((set, get) => {
      * Check if it's a new day and reset daily stats.
      * Returns true when a local-date rollover happened.
      */
-    checkAndResetDaily: async () => {
-      const today = getLocalDateString(); // YYYY-MM-DD in local timezone
+    checkAndResetDaily: async (now: number = Date.now()) => {
+      const todayDate = new Date(now);
+      const today = getLocalDateString(todayDate); // YYYY-MM-DD in local timezone
       let changed = false;
       let nextStats: Statistics = get().stats;
 
       set((state) => {
         if (state.stats.lastResetDate !== today) {
           changed = true;
-          const currentStreak = calculateCurrentStreak(state.stats.dailyHistory);
+          const currentStreak = calculateCurrentStreak(state.stats.dailyHistory, todayDate);
           nextStats = {
             ...state.stats,
             blocksToday: 0,
@@ -202,7 +197,7 @@ export const useStatisticsStore = create<StatisticsState>((set, get) => {
       });
 
       if (changed) {
-        await enqueueWrite(() => StorageService.setStatistics(nextStats));
+        await StorageService.setStatistics(nextStats);
       }
       return changed;
     },
@@ -224,7 +219,7 @@ export const useStatisticsStore = create<StatisticsState>((set, get) => {
         dailyHistory: [],
       };
       set({ stats: newStats });
-      await enqueueWrite(() => StorageService.setStatistics(newStats));
+      await StorageService.setStatistics(newStats);
     },
 
     /**

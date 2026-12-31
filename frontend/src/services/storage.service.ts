@@ -1,164 +1,225 @@
 /**
- * Storage Utility using AsyncStorage
- * 
- * We use the app's existing storage utility which provides:
- * - Type-safe async storage operations
- * - Automatic JSON serialization
- * - Error handling
- * - Cross-platform compatibility (works on web too)
- * 
- * We wrap it here to provide convenient methods specific to our app's data.
+ * Persistence Module (StorageService)
+ *
+ * Single persistence seam over AsyncStorage for all Think First data:
+ * - Auto JSON serialization with safe schema-default merging
+ * - Per-key FIFO serialization queues (no store needs its own writeQueue)
+ * - Full clearAllData() barrier draining in-flight writes before wipe
+ * - Atomic read-modify-write helper for keyed maps (Challenge Sessions)
  */
 
-import { storage } from '@/src/utils/storage';
-import type { StorageItemValue } from '@/src/utils/storage/storage-base';
-import { ProtectedApp, Settings, Statistics, ChallengeSession } from '@/src/types';
-import { STORAGE_KEYS, DEFAULT_SETTINGS } from '@/src/constants';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  ChallengeSession,
+  ProtectedApp,
+  Settings,
+  Statistics,
+} from '@/src/types';
+import { DEFAULT_SETTINGS, STORAGE_KEYS } from '@/src/constants';
 import { getLocalDateString } from './time.service';
 
-/**
- * Generic get function with type safety
- * 
- * @param key - Storage key
- * @param defaultValue - Value to return if key doesn't exist
- * @returns Parsed value or default
- */
-async function getItem<T extends StorageItemValue>(key: string, defaultValue: T): Promise<T> {
+const ALL_KEYS = [
+  STORAGE_KEYS.PROTECTED_APPS,
+  STORAGE_KEYS.SETTINGS,
+  STORAGE_KEYS.STATISTICS,
+  STORAGE_KEYS.CHALLENGE_SESSIONS,
+] as const;
+
+const keyQueues = new Map<string, Promise<void>>();
+let clearBarrier: Promise<void> = Promise.resolve();
+
+function enqueueForKey<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = keyQueues.get(key) ?? Promise.resolve();
+  const waitFor = Promise.all([clearBarrier, previous]).then(
+    () => undefined,
+    () => undefined
+  );
+  const next = waitFor.then(task);
+  const settled = next.then(
+    () => undefined,
+    () => undefined
+  );
+  keyQueues.set(key, settled);
+  return next;
+}
+
+async function readJsonRaw<T>(key: string, fallback: T): Promise<T> {
   try {
-    const value = await storage.getItem(key, null);
-    if (value !== null) {
-      return value as T;
-    }
-    return defaultValue;
+    const raw = await AsyncStorage.getItem(key);
+    if (raw === null) return fallback;
+    const parsed = JSON.parse(raw) as T | null;
+    return parsed !== null ? parsed : fallback;
   } catch (error) {
-    console.error(`Error reading ${key} from storage:`, error);
-    return defaultValue;
+    console.warn(`[StorageService] read(${key}) failed:`, error);
+    return fallback;
   }
 }
 
-/**
- * Generic set function
- * 
- * @param key - Storage key
- * @param value - Value to store (will be JSON stringified automatically)
- */
-async function setItem<T extends StorageItemValue>(key: string, value: T): Promise<void> {
+async function writeJsonRaw<T>(key: string, value: T): Promise<void> {
   try {
-    await storage.setItem(key, value);
+    await AsyncStorage.setItem(key, JSON.stringify(value));
   } catch (error) {
-    console.error(`Error writing ${key} to storage:`, error);
+    console.warn(`[StorageService] write(${key}) failed:`, error);
   }
 }
 
-/**
- * Remove an item from storage
- */
-async function removeItem(key: string): Promise<void> {
-  try {
-    await storage.removeItem(key);
-  } catch (error) {
-    console.error(`Error deleting ${key} from storage:`, error);
-  }
+function readJson<T>(key: string, fallback: T): Promise<T> {
+  return enqueueForKey(key, () => readJsonRaw(key, fallback));
 }
 
-/**
- * Storage Service - Typed methods for our app data
- * 
- * This provides a clean API for the rest of the app to use
- * without worrying about storage keys or parsing.
- * 
- * Note: All methods are async since we use AsyncStorage
- */
+function writeJson<T>(key: string, value: T): Promise<void> {
+  return enqueueForKey(key, () => writeJsonRaw(key, value));
+}
+
+function normalizeSettings(stored: Partial<Settings> | null): Settings {
+  if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+    return {
+      ...DEFAULT_SETTINGS,
+      ...stored,
+      schedule: {
+        ...DEFAULT_SETTINGS.schedule,
+        ...(stored.schedule && typeof stored.schedule === 'object'
+          ? stored.schedule
+          : {}),
+      },
+    };
+  }
+  return {
+    ...DEFAULT_SETTINGS,
+    schedule: { ...DEFAULT_SETTINGS.schedule },
+  };
+}
+
+function normalizeStatistics(stored: Partial<Statistics> | null): Statistics {
+  const defaultStats: Statistics = {
+    blocksToday: 0,
+    totalBlocks: 0,
+    successfulUnlocks: 0,
+    failedAttempts: 0,
+    timeSavedMinutes: 0,
+    lastResetDate: getLocalDateString(),
+    currentStreak: 0,
+    bestStreak: 0,
+    dailyHistory: [],
+  };
+
+  if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+    return {
+      ...defaultStats,
+      ...stored,
+      dailyHistory: Array.isArray(stored.dailyHistory) ? stored.dailyHistory : [],
+    };
+  }
+  return defaultStats;
+}
+
+export interface SessionMutationResult<R> {
+  nextSessions: Record<string, ChallengeSession>;
+  changed: boolean;
+  result: R;
+}
+
 export const StorageService = {
-  /**
-   * Protected Apps
-   */
   getProtectedApps: async (): Promise<ProtectedApp[]> => {
-    return await getItem<ProtectedApp[]>(STORAGE_KEYS.PROTECTED_APPS, []);
+    const stored = await readJson<ProtectedApp[]>(STORAGE_KEYS.PROTECTED_APPS, []);
+    return Array.isArray(stored) ? stored : [];
   },
 
   setProtectedApps: async (apps: ProtectedApp[]): Promise<void> => {
-    await setItem(STORAGE_KEYS.PROTECTED_APPS, apps);
+    await writeJson(STORAGE_KEYS.PROTECTED_APPS, apps);
   },
 
-  /**
-   * Settings
-   * Merges stored fields with DEFAULT_SETTINGS so schema additions
-   * always receive valid defaults and the shared constant is never mutated.
-   */
   getSettings: async (): Promise<Settings> => {
-    const stored = await getItem<Partial<Settings> | null>(STORAGE_KEYS.SETTINGS, null);
-    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
-      return {
-        ...DEFAULT_SETTINGS,
-        ...stored,
-        schedule: {
-          ...DEFAULT_SETTINGS.schedule,
-          ...(stored.schedule && typeof stored.schedule === 'object'
-            ? stored.schedule
-            : {}),
-        },
-      };
-    }
-    return {
-      ...DEFAULT_SETTINGS,
-      schedule: { ...DEFAULT_SETTINGS.schedule },
-    };
+    const stored = await readJson<Partial<Settings> | null>(
+      STORAGE_KEYS.SETTINGS,
+      null
+    );
+    return normalizeSettings(stored);
   },
 
   setSettings: async (settings: Settings): Promise<void> => {
-    await setItem(STORAGE_KEYS.SETTINGS, settings);
+    await writeJson(STORAGE_KEYS.SETTINGS, settings);
   },
 
-  /**
-   * Statistics
-   * Merges stored fields with defaults for safe schema evolution.
-   */
   getStatistics: async (): Promise<Statistics> => {
-    const defaultStats: Statistics = {
-      blocksToday: 0,
-      totalBlocks: 0,
-      successfulUnlocks: 0,
-      failedAttempts: 0,
-      timeSavedMinutes: 0,
-      lastResetDate: getLocalDateString(), // Today's local date
-      currentStreak: 0,
-      bestStreak: 0,
-      dailyHistory: [],
-    };
-    const stored = await getItem<Partial<Statistics> | null>(STORAGE_KEYS.STATISTICS, null);
-    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
-      return {
-        ...defaultStats,
-        ...stored,
-        dailyHistory: Array.isArray(stored.dailyHistory) ? stored.dailyHistory : [],
-      };
-    }
-    return defaultStats;
+    const stored = await readJson<Partial<Statistics> | null>(
+      STORAGE_KEYS.STATISTICS,
+      null
+    );
+    return normalizeStatistics(stored);
   },
 
   setStatistics: async (stats: Statistics): Promise<void> => {
-    await setItem(STORAGE_KEYS.STATISTICS, stats);
+    await writeJson(STORAGE_KEYS.STATISTICS, stats);
   },
 
-  /**
-   * Challenge Sessions
-   */
   getChallengeSessions: async (): Promise<Record<string, ChallengeSession>> => {
-    return await getItem<Record<string, ChallengeSession>>(STORAGE_KEYS.CHALLENGE_SESSIONS, {});
+    const stored = await readJson<Record<string, ChallengeSession>>(
+      STORAGE_KEYS.CHALLENGE_SESSIONS,
+      {}
+    );
+    return stored && typeof stored === 'object' && !Array.isArray(stored)
+      ? stored
+      : {};
   },
 
-  setChallengeSessions: async (sessions: Record<string, ChallengeSession>): Promise<void> => {
-    await setItem(STORAGE_KEYS.CHALLENGE_SESSIONS, sessions);
+  setChallengeSessions: async (
+    sessions: Record<string, ChallengeSession>
+  ): Promise<void> => {
+    await writeJson(STORAGE_KEYS.CHALLENGE_SESSIONS, sessions);
   },
 
   /**
-   * Utility Methods
+   * Atomically read, mutate, and conditionally persist the challenge_sessions
+   * map inside its per-key FIFO queue.
+   */
+  updateChallengeSessions: async <R>(
+    mutator: (
+      sessions: Record<string, ChallengeSession>
+    ) => SessionMutationResult<R>
+  ): Promise<R> => {
+    return enqueueForKey(STORAGE_KEYS.CHALLENGE_SESSIONS, async () => {
+      const current = await readJsonRaw<Record<string, ChallengeSession>>(
+        STORAGE_KEYS.CHALLENGE_SESSIONS,
+        {}
+      );
+      const safeCurrent =
+        current && typeof current === 'object' && !Array.isArray(current)
+          ? { ...current }
+          : {};
+      const { nextSessions, changed, result } = mutator(safeCurrent);
+      if (changed) {
+        await writeJsonRaw(STORAGE_KEYS.CHALLENGE_SESSIONS, nextSessions);
+      }
+      return result;
+    });
+  },
+
+  /**
+   * Barrier wipe: drains all in-flight per-key queues before removing every
+   * key, and holds subsequent operations until the wipe completes.
    */
   clearAllData: async (): Promise<void> => {
-    await removeItem(STORAGE_KEYS.PROTECTED_APPS);
-    await removeItem(STORAGE_KEYS.SETTINGS);
-    await removeItem(STORAGE_KEYS.STATISTICS);
-    await removeItem(STORAGE_KEYS.CHALLENGE_SESSIONS);
+    const pending = [clearBarrier, ...keyQueues.values()];
+    const wipe = Promise.all(pending)
+      .then(
+        () => undefined,
+        () => undefined
+      )
+      .then(async () => {
+        for (const key of ALL_KEYS) {
+          try {
+            await AsyncStorage.removeItem(key);
+          } catch (error) {
+            console.warn(`[StorageService] remove(${key}) failed:`, error);
+          }
+        }
+      });
+
+    clearBarrier = wipe;
+    for (const key of ALL_KEYS) {
+      keyQueues.set(key, wipe);
+    }
+    await wipe;
   },
 };

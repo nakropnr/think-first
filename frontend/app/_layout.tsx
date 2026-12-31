@@ -1,16 +1,17 @@
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { AppState } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { useIconFonts } from "@/src/hooks/use-icon-fonts";
 import { useTheme } from "@/src/hooks/use-theme";
-import { useSettingsStore } from "@/src/stores/settings.store";
-import { useAppsStore } from "@/src/stores/apps.store";
-import { useStatisticsStore } from "@/src/stores/statistics.store";
+import {
+  bindSharedClock,
+  useLifecycleStore,
+} from "@/src/stores/lifecycle.store";
 
 // Keep the native splash visible from cold start until icon fonts register.
 // Required because @expo/vector-icons' componentDidMount fallback fires
@@ -18,48 +19,30 @@ import { useStatisticsStore } from "@/src/stores/statistics.store";
 // the family is registered — which throws on Android Expo Go.
 SplashScreen.preventAutoHideAsync();
 
-async function runDailyAndTimerMaintenance() {
-  const [didRollOver] = await Promise.all([
-    useStatisticsStore.getState().checkAndResetDaily(),
-    useAppsStore.getState().checkAndUpdateTimers(),
-  ]);
-  if (didRollOver) {
-    await useAppsStore.getState().resetDailyBlockCounts();
-  }
-}
-
 export default function RootLayout() {
   const [loaded, error] = useIconFonts();
   const { isDark } = useTheme();
-  const [storesHydrated, setStoresHydrated] = useState(false);
+  const isHydrated = useLifecycleStore((state) => state.isHydrated);
 
+  // Cold-start hydration + initial maintenance
   useEffect(() => {
-    const hydrateStores = async () => {
-      try {
-        await Promise.all([
-          useSettingsStore.getState().loadSettings(),
-          useAppsStore.getState().loadApps(),
-          useStatisticsStore.getState().loadStats(),
-        ]);
-        await runDailyAndTimerMaintenance();
-      } finally {
-        setStoresHydrated(true);
-      }
-    };
-    void hydrateStores();
+    void useLifecycleStore.getState().hydrateAll();
   }, []);
 
-  // Re-check local midnight rollover and expired unlock timers whenever app returns to foreground
+  // Single shared 1-second countdown clock for unlock timers & cooldowns
+  useEffect(() => bindSharedClock(), []);
+
+  // Re-run midnight rollover, timer checks, and native protection refresh on foreground return
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
       if (nextState === "active") {
-        void runDailyAndTimerMaintenance();
+        void useLifecycleStore.getState().runMaintenance();
       }
     });
     return () => subscription.remove();
   }, []);
 
-  const isReady = (loaded || !!error) && storesHydrated;
+  const isReady = (loaded || !!error) && isHydrated;
 
   useEffect(() => {
     if (isReady) {

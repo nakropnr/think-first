@@ -27,11 +27,8 @@ import java.util.Locale
  * Lightweight Foreground Service that detects protected foreground apps via
  * Android's UsageStatsManager (no AccessibilityService required).
  *
- * Benefits:
- * - Fully compatible with banking and finance apps (does not use AccessibilityService).
- * - Automatically pauses polling when the screen turns off to minimize battery impact.
- * - Re-locks an app automatically as soon as its timed unlock window expires.
- * - Evaluates all rules offline from SharedPreferences with zero network calls.
+ * Delegates interception rules, ignore-list filtering, and debounce to
+ * InterceptPolicy and evaluates cached rules from LockRuleStore.
  */
 class ThinkFirstMonitorService : Service() {
 
@@ -45,7 +42,6 @@ class ThinkFirstMonitorService : Service() {
     private const val POLL_INTERVAL_MS = 450L
     private const val INITIAL_LOOKBACK_MS = 60_000L
     private const val EVENT_OVERLAP_MS = 1_000L
-    private const val INTERCEPT_DEBOUNCE_MS = 1_500L
     private const val SYSTEM_CACHE_TTL_MS = 30_000L
     private const val SCHEME = "thinkfirst"
 
@@ -97,13 +93,9 @@ class ThinkFirstMonitorService : Service() {
   }
 
   private val handler = Handler(Looper.getMainLooper())
+  private val interceptPolicy = InterceptPolicy()
   private var isPolling = false
   private var isScreenInteractive = true
-
-  private var currentForegroundPackage: String? = null
-  private var lastProcessedEventTimeMs: Long = 0L
-  private var lastInterceptedPackage: String? = null
-  private var lastInterceptedAtMs: Long = 0L
 
   // Cached launcher + IME package lookups so 450ms ticks stay sub-millisecond
   private var cachedDefaultHome: String? = null
@@ -137,8 +129,7 @@ class ThinkFirstMonitorService : Service() {
         Intent.ACTION_USER_PRESENT,
         -> {
           isScreenInteractive = true
-          // Force fresh foreground lookup after screen wakes up
-          lastProcessedEventTimeMs = 0L
+          interceptPolicy.resetEventWatermark()
           resumePolling()
         }
       }
@@ -226,8 +217,9 @@ class ThinkFirstMonitorService : Service() {
       getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return
 
     val now = System.currentTimeMillis()
-    val queryStart = if (lastProcessedEventTimeMs > 0L) {
-      maxOf(lastProcessedEventTimeMs - EVENT_OVERLAP_MS, now - 15_000L)
+    val watermark = interceptPolicy.lastProcessedEventTimeMs
+    val queryStart = if (watermark > 0L) {
+      maxOf(watermark - EVENT_OVERLAP_MS, now - 15_000L)
     } else {
       now - INITIAL_LOOKBACK_MS
     }
@@ -236,7 +228,7 @@ class ThinkFirstMonitorService : Service() {
     val event = UsageEvents.Event()
 
     var latestPackage: String? = null
-    var latestTimestamp = lastProcessedEventTimeMs
+    var latestTimestamp = watermark
 
     while (usageEvents.hasNextEvent()) {
       usageEvents.getNextEvent(event)
@@ -249,60 +241,19 @@ class ThinkFirstMonitorService : Service() {
       }
     }
 
-    if (latestPackage != null && latestTimestamp > lastProcessedEventTimeMs) {
-      currentForegroundPackage = latestPackage
-      lastProcessedEventTimeMs = latestTimestamp
+    refreshSystemCachesIfNeeded(now)
 
-      // Once user transitions to Think First or Home, allow immediate re-intercept on re-launch
-      if (isIgnoredPackage(latestPackage, now)) {
-        lastInterceptedPackage = null
-      }
-    }
+    val decision = interceptPolicy.evaluate(
+      latestEventPackage = latestPackage,
+      latestEventTimestampMs = latestTimestamp,
+      nowMs = now,
+      selfPackage = applicationContext.packageName,
+      defaultHomePackage = cachedDefaultHome,
+      imePackages = cachedImePackages,
+      lookupLockedRule = { pkg, ts -> LockRuleStore.findLockedApp(this, pkg, ts) },
+    ) ?: return
 
-    val activePackage = currentForegroundPackage ?: return
-    if (isIgnoredPackage(activePackage, now)) {
-      return
-    }
-
-    val lockedRule = LockRuleStore.findLockedApp(this, activePackage, now) ?: return
-
-    if (
-      lastInterceptedPackage == activePackage &&
-      now - lastInterceptedAtMs < INTERCEPT_DEBOUNCE_MS
-    ) {
-      return
-    }
-
-    lastInterceptedPackage = activePackage
-    lastInterceptedAtMs = now
-    launchLockScreen(lockedRule.appId, activePackage)
-  }
-
-  private fun isIgnoredPackage(packageName: String, nowMs: Long): Boolean {
-    val selfPackage = applicationContext.packageName.lowercase(Locale.ROOT)
-    if (packageName == selfPackage) return true
-
-    if (
-      packageName == "android" ||
-      packageName == "com.android.systemui" ||
-      packageName.startsWith("com.android.settings") ||
-      packageName == "com.android.permissioncontroller" ||
-      packageName == "com.google.android.permissioncontroller"
-    ) {
-      return true
-    }
-
-    refreshSystemCachesIfNeeded(nowMs)
-
-    if (cachedDefaultHome != null && packageName == cachedDefaultHome) {
-      return true
-    }
-
-    if (cachedImePackages.contains(packageName)) {
-      return true
-    }
-
-    return false
+    launchLockScreen(decision.appId, decision.targetPackage)
   }
 
   private fun refreshSystemCachesIfNeeded(nowMs: Long) {

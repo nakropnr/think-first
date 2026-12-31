@@ -17,6 +17,7 @@ export interface NativeInstalledApp {
 
 export interface ThinkFirstLockNativeModule {
   checkPermissions(): Promise<NativeAppLockPermissions>;
+  reconcileMonitoring?(): Promise<boolean>;
   isMonitoringActive(): boolean;
   startMonitoring?(): Promise<boolean>;
   stopMonitoring?(): Promise<boolean>;

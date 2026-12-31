@@ -8,20 +8,12 @@
 import { create } from 'zustand';
 import { ProtectedApp } from '@/src/types';
 import { StorageService } from '@/src/services/storage.service';
-import { resetSession } from '@/src/services/challenge.service';
+import { useChallengeStore } from '@/src/stores/challenge.store';
 import { syncProtectedApps } from '@/src/services/app-lock.service';
 
-let writeQueue: Promise<void> = Promise.resolve();
-function enqueueWrite(task: () => Promise<void>): Promise<void> {
-  writeQueue = writeQueue.then(task, task);
-  return writeQueue;
-}
-
-function persistAndSync(apps: ProtectedApp[]): Promise<void> {
-  return enqueueWrite(async () => {
-    await StorageService.setProtectedApps(apps);
-    await syncProtectedApps(apps);
-  });
+async function persistAndSync(apps: ProtectedApp[]): Promise<void> {
+  await StorageService.setProtectedApps(apps);
+  await syncProtectedApps(apps);
 }
 
 function normalizePackageName(packageName: string): string {
@@ -44,7 +36,7 @@ interface AppsState {
   lockApp: (appId: string) => Promise<void>;
   incrementBlockCount: (appId: string) => Promise<void>;
   resetDailyBlockCounts: () => Promise<void>;
-  checkAndUpdateTimers: () => Promise<void>; // Check if any timers expired
+  checkAndUpdateTimers: (now?: number) => Promise<void>; // Check if any timers expired
   getAppByPackageName: (packageName: string) => ProtectedApp | undefined;
 }
 
@@ -116,7 +108,7 @@ export const useAppsStore = create<AppsState>((set, get) => ({
     });
     await Promise.all([
       persistAndSync(nextApps),
-      resetSession(appId),
+      useChallengeStore.getState().clearAppSession(appId),
     ]);
   },
 
@@ -187,7 +179,7 @@ export const useAppsStore = create<AppsState>((set, get) => ({
       );
       return { apps: nextApps };
     });
-    await enqueueWrite(() => StorageService.setProtectedApps(nextApps));
+    await StorageService.setProtectedApps(nextApps);
   },
 
   /**
@@ -209,7 +201,7 @@ export const useAppsStore = create<AppsState>((set, get) => ({
     });
 
     if (hasChanges) {
-      await enqueueWrite(() => StorageService.setProtectedApps(nextApps));
+      await StorageService.setProtectedApps(nextApps);
     }
   },
 
@@ -217,8 +209,7 @@ export const useAppsStore = create<AppsState>((set, get) => ({
    * Check all apps and lock any whose timers have expired
    * This should be called periodically (e.g., every second)
    */
-  checkAndUpdateTimers: async () => {
-    const now = Date.now();
+  checkAndUpdateTimers: async (now: number = Date.now()) => {
     let hasChanges = false;
     let nextApps: ProtectedApp[] = [];
 

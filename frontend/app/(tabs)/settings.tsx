@@ -10,7 +10,7 @@
  * - Reset statistics & Clear all data
  */
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -19,7 +19,6 @@ import {
   TouchableOpacity,
   Modal,
   Switch,
-  AppState,
   Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -36,19 +35,16 @@ import { useTheme } from '@/src/hooks/use-theme';
 import { useSettingsStore } from '@/src/stores/settings.store';
 import { useStatisticsStore } from '@/src/stores/statistics.store';
 import { useAppsStore } from '@/src/stores/apps.store';
-import { StorageService } from '@/src/services/storage.service';
+import { useLifecycleStore } from '@/src/stores/lifecycle.store';
+import {
+  deriveProtectionStatus,
+  useProtectionStore,
+} from '@/src/stores/protection.store';
 import { HapticsService } from '@/src/services/haptics.service';
 import { formatMinutesOfDay } from '@/src/services/time.service';
-import {
-  checkPermissions,
-  openBatteryOptimizationSettings,
-  openOverlaySettings,
-  openUsageAccessSettings,
-  requestNotificationPermission,
-  startMonitoring,
-} from '@/src/services/app-lock.service';
+import { requestNotificationPermission } from '@/src/services/app-lock.service';
 import { AppLockSetupModal } from '@/src/components/AppLockSetupModal';
-import { AppLockPermissions, Difficulty, ThemeMode } from '@/src/types';
+import { Difficulty, ThemeMode } from '@/src/types';
 
 interface OptionItem<T> {
   value: T;
@@ -116,7 +112,6 @@ export default function SettingsScreen() {
 
   const {
     settings,
-    loadSettings,
     updateDifficulty,
     updateUnlockDuration,
     updateMaxAttempts,
@@ -125,60 +120,28 @@ export default function SettingsScreen() {
     updateTheme,
     updateSchedule,
   } = useSettingsStore();
-  const { resetAllStats, loadStats } = useStatisticsStore();
-  const { apps, loadApps } = useAppsStore();
+  const { resetAllStats } = useStatisticsStore();
+  const apps = useAppsStore((state) => state.apps);
+  const clearAllAndReset = useLifecycleStore((state) => state.clearAllAndReset);
+  const { permissions, openSetupSettings, restartMonitoring } = useProtectionStore();
   const protectedCount = useMemo(
     () => apps.filter((a) => a.isProtected).length,
     [apps]
   );
+  const protectionStatus = deriveProtectionStatus(permissions, protectedCount);
 
   const [modalType, setModalType] = useState<PickerModalType>(null);
   const [confirmModal, setConfirmModal] = useState<'stats' | 'all' | null>(null);
-  const [permissions, setPermissions] = useState<AppLockPermissions | null>(null);
   const [showSetupModal, setShowSetupModal] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    const refreshPermissions = async () => {
-      const perms = await checkPermissions();
-      if (active) setPermissions(perms);
-    };
-    void refreshPermissions();
-
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') {
-        void refreshPermissions();
-      }
-    });
-    return () => {
-      active = false;
-      sub.remove();
-    };
-  }, []);
-
-  const handleOpenUsageAccessSettings = async () => {
-    await openUsageAccessSettings();
-  };
-
-  const handleOpenOverlaySettings = async () => {
-    await openOverlaySettings();
-  };
-
-  const handleOpenBatterySettings = async () => {
-    await openBatteryOptimizationSettings();
-  };
 
   const handleMonitorStatusPress = async () => {
     void HapticsService.selection(settings.hapticsEnabled);
-    if (!permissions?.canDetectApps) {
+    if (protectionStatus === 'setup_required') {
       void requestNotificationPermission();
       setShowSetupModal(true);
       return;
     }
-    await requestNotificationPermission();
-    await startMonitoring();
-    const updated = await checkPermissions();
-    setPermissions(updated);
+    await restartMonitoring();
   };
 
   const handleSelect = async (value: any) => {
@@ -227,8 +190,7 @@ export default function SettingsScreen() {
   };
 
   const handleClearAll = async () => {
-    await StorageService.clearAllData();
-    await Promise.all([loadSettings(), loadApps(), loadStats()]);
+    await clearAllAndReset();
     setConfirmModal(null);
     router.replace('/onboarding');
   };
@@ -407,7 +369,7 @@ export default function SettingsScreen() {
         </View>
 
         {/* Native Android App Interception Section */}
-        {permissions?.isNativeSupported && (
+        {protectionStatus !== 'unsupported' && (
           <>
             <Text style={styles.sectionTitle}>App Interception</Text>
             <View style={styles.section}>
@@ -415,11 +377,11 @@ export default function SettingsScreen() {
                 icon="verified-user"
                 label="Protection Service"
                 value={
-                  !permissions.canDetectApps
+                  protectionStatus === 'setup_required'
                     ? 'Setup Required'
-                    : protectedCount === 0
+                    : protectionStatus === 'needs_app'
                       ? 'Add an App'
-                      : permissions.isMonitoringActive
+                      : protectionStatus === 'active'
                         ? 'Active'
                         : 'Paused · Tap to Restart'
                 }
@@ -515,7 +477,7 @@ export default function SettingsScreen() {
         </View>
 
         {/* Note about native features (shown on Web / Expo Go) */}
-        {!permissions?.isNativeSupported && (
+        {protectionStatus === 'unsupported' && (
           <View style={styles.noteCard}>
             <MaterialIcons name="info-outline" size={20} color={colors.primary} />
             <Text style={styles.noteText}>
@@ -619,9 +581,15 @@ export default function SettingsScreen() {
         visible={showSetupModal}
         permissions={permissions}
         onClose={() => setShowSetupModal(false)}
-        onGrantUsageAccess={handleOpenUsageAccessSettings}
-        onGrantOverlay={handleOpenOverlaySettings}
-        onGrantBattery={handleOpenBatterySettings}
+        onGrantUsageAccess={() => {
+          void openSetupSettings('usage');
+        }}
+        onGrantOverlay={() => {
+          void openSetupSettings('overlay');
+        }}
+        onGrantBattery={() => {
+          void openSetupSettings('battery');
+        }}
       />
     </SafeAreaView>
   );

@@ -5,57 +5,74 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
-  __setNativeModuleForTesting,
-  checkPermissions,
-  getInstalledApps,
+  createAndroidNativeLockAdapter,
   goToHome,
-  isMonitoringActive,
   isNativeModuleAvailable,
   launchApp,
-  openBatteryOptimizationSettings,
-  openOverlaySettings,
-  openUsageAccessSettings,
+  noopNativeLockAdapter,
   requestNotificationPermission,
+  resetNativeLockAdapter,
   serializeLockRules,
   serializeSchedule,
-  startMonitoring,
-  stopMonitoring,
+  setNativeLockAdapter,
   syncProtectedApps,
   syncProtectionSchedule,
 } from '@/src/services/app-lock.service';
+import {
+  deriveProtectionStatus,
+  useProtectionStore,
+} from '@/src/stores/protection.store';
 import { StorageService } from '@/src/services/storage.service';
 import { useAppsStore } from '@/src/stores/apps.store';
 import type { ThinkFirstLockNativeModule } from '@/modules/think-first-lock';
 
-test('AppLockService returns safe fallbacks when native module is unavailable (Web/Expo Go)', async () => {
-  __setNativeModuleForTesting(null);
+test('Native Protection falls back cleanly when using noop adapter (Web/Expo Go)', async () => {
+  setNativeLockAdapter(noopNativeLockAdapter);
+  useProtectionStore.getState().reset();
 
-  assert.equal(isNativeModuleAvailable(), false);
-  assert.equal(isMonitoringActive(), false);
-  assert.deepEqual(await checkPermissions(), {
-    usageStatsGranted: false,
-    overlayPermissionGranted: false,
-    batteryOptimizationIgnored: false,
-    isMonitoringActive: false,
-    canDetectApps: false,
-    isNativeSupported: false,
-  });
-  assert.deepEqual(await getInstalledApps(), []);
-  assert.equal(await requestNotificationPermission(), true);
-  assert.equal(await startMonitoring(), false);
-  assert.equal(await stopMonitoring(), false);
-  assert.equal(await syncProtectedApps([]), false);
-  assert.equal(
-    await syncProtectionSchedule({ enabled: true, startMinutes: 540, endMinutes: 1020 }),
-    false
-  );
-  assert.equal(await openUsageAccessSettings(), false);
-  assert.equal(await openOverlaySettings(), false);
-  assert.equal(await openBatteryOptimizationSettings(), false);
-  assert.equal(await launchApp('com.instagram.android'), false);
-  assert.equal(await goToHome(), false);
+  try {
+    assert.equal(isNativeModuleAvailable(), false);
+    const perms = await useProtectionStore.getState().refreshStatus();
+    assert.deepEqual(perms, {
+      usageStatsGranted: false,
+      overlayPermissionGranted: false,
+      batteryOptimizationIgnored: false,
+      isMonitoringActive: false,
+      canDetectApps: false,
+      isNativeSupported: false,
+    });
+    assert.equal(deriveProtectionStatus(perms, 3), 'unsupported');
+    assert.deepEqual(useProtectionStore.getState().installedApps, []);
+    assert.equal(await requestNotificationPermission(), true);
+    assert.equal(await useProtectionStore.getState().openSetupSettings('usage'), false);
+    assert.equal(await syncProtectedApps([]), false);
+    assert.equal(
+      await syncProtectionSchedule({ enabled: true, startMinutes: 540, endMinutes: 1020 }),
+      false
+    );
+    assert.equal(await launchApp('com.instagram.android'), false);
+    assert.equal(await goToHome(), false);
+  } finally {
+    resetNativeLockAdapter();
+    useProtectionStore.getState().reset();
+  }
+});
 
-  __setNativeModuleForTesting(undefined);
+test('deriveProtectionStatus maps all 5 protection states deterministically', () => {
+  const base = {
+    usageStatsGranted: true,
+    overlayPermissionGranted: true,
+    batteryOptimizationIgnored: true,
+    isMonitoringActive: true,
+    canDetectApps: true,
+    isNativeSupported: true,
+  };
+
+  assert.equal(deriveProtectionStatus({ ...base, isNativeSupported: false }, 2), 'unsupported');
+  assert.equal(deriveProtectionStatus({ ...base, canDetectApps: false }, 2), 'setup_required');
+  assert.equal(deriveProtectionStatus(base, 0), 'needs_app');
+  assert.equal(deriveProtectionStatus({ ...base, isMonitoringActive: false }, 2), 'paused');
+  assert.equal(deriveProtectionStatus(base, 2), 'active');
 });
 
 test('serializeLockRules and serializeSchedule normalize contracts for Kotlin LockRuleStore', () => {
@@ -105,22 +122,30 @@ test('serializeLockRules and serializeSchedule normalize contracts for Kotlin Lo
   });
 });
 
-test('AppLockService delegates to native module, returns icons, and syncs rules from useAppsStore', async () => {
+test('useProtectionStore reconciles monitoring explicitly, caches installedApps across foreground returns, and syncs app rules', async () => {
   const syncedPayloads: string[] = [];
   const syncedSchedules: string[] = [];
   const launchedPackages: string[] = [];
+  const openedTargets: string[] = [];
   let wentHomeCount = 0;
+  let installedAppsCalls = 0;
+  let reconcileCalls = 0;
   let monitoring = false;
 
   const mockNative: ThinkFirstLockNativeModule = {
     checkPermissions: async () => ({
       usageStatsGranted: true,
       overlayPermissionGranted: true,
-      batteryOptimizationIgnored: true,
+      batteryOptimizationIgnored: false,
       isMonitoringActive: monitoring,
       canDetectApps: true,
       isNativeSupported: true,
     }),
+    reconcileMonitoring: async () => {
+      reconcileCalls += 1;
+      monitoring = true;
+      return true;
+    },
     isMonitoringActive: () => monitoring,
     startMonitoring: async () => {
       monitoring = true;
@@ -138,21 +163,33 @@ test('AppLockService delegates to native module, returns icons, and syncs rules 
       syncedSchedules.push(scheduleJson);
       return true;
     },
-    getInstalledApps: async () => [
-      {
-        name: 'YouTube',
-        packageName: 'com.google.android.youtube',
-        icon: 'data:image/png;base64,abc123',
-      },
-      {
-        name: 'No Icon App',
-        packageName: 'com.example.noicon',
-        icon: '',
-      },
-    ],
-    openUsageAccessSettings: async () => true,
-    openOverlaySettings: async () => true,
-    openBatteryOptimizationSettings: async () => true,
+    getInstalledApps: async () => {
+      installedAppsCalls += 1;
+      return [
+        {
+          name: 'YouTube',
+          packageName: 'com.google.android.youtube',
+          icon: 'data:image/png;base64,abc123',
+        },
+        {
+          name: 'No Icon App',
+          packageName: 'com.example.noicon',
+          icon: '',
+        },
+      ];
+    },
+    openUsageAccessSettings: async () => {
+      openedTargets.push('usage');
+      return true;
+    },
+    openOverlaySettings: async () => {
+      openedTargets.push('overlay');
+      return true;
+    },
+    openBatteryOptimizationSettings: async () => {
+      openedTargets.push('battery');
+      return true;
+    },
     launchApp: async (pkg: string) => {
       launchedPackages.push(pkg);
       return true;
@@ -163,25 +200,21 @@ test('AppLockService delegates to native module, returns icons, and syncs rules 
     },
   };
 
-  __setNativeModuleForTesting(mockNative);
+  setNativeLockAdapter(createAndroidNativeLockAdapter(mockNative));
+  useProtectionStore.getState().reset();
 
   try {
     await StorageService.clearAllData();
     await useAppsStore.getState().loadApps();
 
     assert.equal(isNativeModuleAvailable(), true);
-    assert.equal(isMonitoringActive(), false);
-    assert.equal(await startMonitoring(), true);
-    assert.equal(isMonitoringActive(), true);
-    assert.deepEqual(await checkPermissions(), {
-      usageStatsGranted: true,
-      overlayPermissionGranted: true,
-      batteryOptimizationIgnored: true,
-      isMonitoringActive: true,
-      canDetectApps: true,
-      isNativeSupported: true,
-    });
-    assert.deepEqual(await getInstalledApps(), [
+
+    // First refresh reconciles monitoring explicitly and populates installedApps cache once
+    const p1 = await useProtectionStore.getState().refreshStatus();
+    assert.equal(reconcileCalls, 1);
+    assert.equal(p1.isMonitoringActive, true);
+    assert.equal(installedAppsCalls, 1);
+    assert.deepEqual(useProtectionStore.getState().installedApps, [
       {
         name: 'YouTube',
         packageName: 'com.google.android.youtube',
@@ -193,9 +226,27 @@ test('AppLockService delegates to native module, returns icons, and syncs rules 
         icon: null,
       },
     ]);
-    assert.equal(await openUsageAccessSettings(), true);
-    assert.equal(await openOverlaySettings(), true);
-    assert.equal(await openBatteryOptimizationSettings(), true);
+
+    // Subsequent foreground refreshes must NOT re-query/re-encode installed app icons
+    await useProtectionStore.getState().refreshStatus();
+    await useProtectionStore.getState().refreshStatus();
+    assert.equal(installedAppsCalls, 1);
+
+    // Explicit manual refresh re-queries installed apps
+    await useProtectionStore.getState().refreshInstalledApps();
+    assert.equal(installedAppsCalls, 2);
+
+    // Setup settings routing through the adapter seam
+    assert.equal(await useProtectionStore.getState().openSetupSettings('usage'), true);
+    assert.equal(await useProtectionStore.getState().openSetupSettings('overlay'), true);
+    assert.equal(await useProtectionStore.getState().openSetupSettings('battery'), true);
+    assert.deepEqual(openedTargets, ['usage', 'overlay', 'battery']);
+
+    // Restarting monitoring updates shared store state
+    monitoring = false;
+    const restarted = await useProtectionStore.getState().restartMonitoring();
+    assert.equal(restarted.isMonitoringActive, true);
+    assert.equal(useProtectionStore.getState().permissions.isMonitoringActive, true);
 
     assert.equal(
       await syncProtectionSchedule({ enabled: true, startMinutes: 540, endMinutes: 1020 }),
@@ -230,11 +281,9 @@ test('AppLockService delegates to native module, returns icons, and syncs rules 
 
     assert.equal(await goToHome(), true);
     assert.equal(wentHomeCount, 1);
-
-    assert.equal(await stopMonitoring(), true);
-    assert.equal(isMonitoringActive(), false);
   } finally {
-    __setNativeModuleForTesting(undefined);
+    resetNativeLockAdapter();
+    useProtectionStore.getState().reset();
   }
 });
 

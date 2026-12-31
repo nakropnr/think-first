@@ -14,12 +14,6 @@ import { StorageService } from '@/src/services/storage.service';
 import { syncProtectionSchedule } from '@/src/services/app-lock.service';
 import { DEFAULT_SETTINGS } from '@/src/constants';
 
-let writeQueue: Promise<void> = Promise.resolve();
-function enqueueWrite(task: () => Promise<void>): Promise<void> {
-  writeQueue = writeQueue.then(task, task);
-  return writeQueue;
-}
-
 function cloneDefaultSettings(): Settings {
   return {
     ...DEFAULT_SETTINGS,
@@ -65,12 +59,10 @@ export const useSettingsStore = create<SettingsState>((set) => {
       nextSettings = { ...state.settings, ...patch };
       return { settings: nextSettings };
     });
-    await enqueueWrite(async () => {
-      await StorageService.setSettings(nextSettings);
-      if (shouldSyncSchedule) {
-        await syncProtectionSchedule(nextSettings.schedule);
-      }
-    });
+    await StorageService.setSettings(nextSettings);
+    if (shouldSyncSchedule) {
+      await syncProtectionSchedule(nextSettings.schedule);
+    }
   };
 
   return {
@@ -135,10 +127,8 @@ export const useSettingsStore = create<SettingsState>((set) => {
         };
         return { settings: nextSettings };
       });
-      await enqueueWrite(async () => {
-        await StorageService.setSettings(nextSettings);
-        await syncProtectionSchedule(nextSettings.schedule);
-      });
+      await StorageService.setSettings(nextSettings);
+      await syncProtectionSchedule(nextSettings.schedule);
     },
 
     /**
@@ -154,10 +144,8 @@ export const useSettingsStore = create<SettingsState>((set) => {
     resetSettings: async () => {
       const nextSettings = cloneDefaultSettings();
       set({ settings: nextSettings });
-      await enqueueWrite(async () => {
-        await StorageService.setSettings(nextSettings);
-        await syncProtectionSchedule(nextSettings.schedule);
-      });
+      await StorageService.setSettings(nextSettings);
+      await syncProtectionSchedule(nextSettings.schedule);
     },
 
     /**

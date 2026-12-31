@@ -12,80 +12,16 @@ data class LockRule(
   val unlockUntil: Long?,
 )
 
-/**
- * Synchronous SharedPreferences store for protected-app rules and schedule.
- *
- * Read directly from ThinkFirstMonitorService's foreground poll loop
- * so interception works reliably (<5ms) even when the React Native JS
- * runtime is backgrounded or killed.
- */
-object LockRuleStore {
-  private const val PREFS_NAME = "think_first_lock_rules"
-  private const val KEY_RULES_JSON = "protected_rules_json"
-  private const val KEY_SCHEDULE_JSON = "protection_schedule_json"
+data class ScheduleWindow(
+  val enabled: Boolean,
+  val startMinutes: Int,
+  val endMinutes: Int,
+) {
+  fun isWithin(nowMs: Long): Boolean {
+    if (!enabled) return true
 
-  /**
-   * Persist serialized package rules synchronously via commit() so
-   * unlockUntil is guaranteed visible before launching a target app.
-   */
-  fun syncRules(context: Context, rulesJson: String): Boolean {
-    // Validate JSON structure before overwriting persisted rules
-    JSONObject(rulesJson)
-    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    return prefs.edit().putString(KEY_RULES_JSON, rulesJson).commit()
-  }
-
-  /**
-   * Persist optional protection schedule ({ enabled, startMinutes, endMinutes }) synchronously.
-   */
-  fun syncSchedule(context: Context, scheduleJson: String): Boolean {
-    JSONObject(scheduleJson)
-    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    return prefs.edit().putString(KEY_SCHEDULE_JSON, scheduleJson).commit()
-  }
-
-  /**
-   * Returns true if at least one app is currently marked isProtected = true.
-   */
-  fun hasProtectedApps(context: Context): Boolean {
-    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val rawJson = prefs.getString(KEY_RULES_JSON, null) ?: return false
-
-    val root = try {
-      JSONObject(rawJson)
-    } catch (_: Exception) {
-      return false
-    }
-
-    val keys = root.keys()
-    while (keys.hasNext()) {
-      val key = keys.next()
-      val entry = root.optJSONObject(key)
-      if (entry != null && entry.optBoolean("isProtected", false)) {
-        return true
-      }
-    }
-    return false
-  }
-
-  /**
-   * Check whether local wall-clock time falls inside the active schedule.
-   * Returns true if no schedule is configured or if schedule.enabled == false.
-   */
-  fun isWithinSchedule(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
-    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val rawSchedule = prefs.getString(KEY_SCHEDULE_JSON, null) ?: return true
-
-    val schedule = try {
-      JSONObject(rawSchedule)
-    } catch (_: Exception) {
-      return true
-    }
-
-    if (!schedule.optBoolean("enabled", false)) return true
-
-    val start = ((schedule.optInt("startMinutes", 0) % 1440) + 1440) % 1440
-    val end = ((schedule.optInt("endMinutes", 0) % 1440) + 1440) % 1440
+    val start = ((startMinutes % 1440) + 1440) % 1440
+    val end = ((endMinutes % 1440) + 1440) % 1440
     if (start == end) return true
 
     val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
@@ -96,6 +32,74 @@ object LockRuleStore {
     } else {
       currentMinutes >= start || currentMinutes < end
     }
+  }
+}
+
+/**
+ * Synchronous SharedPreferences store with an in-memory snapshot cache for
+ * protected-app rules and schedule.
+ *
+ * Hydrates lazily on cold process start and refreshes atomically on syncRules /
+ * syncSchedule, so ThinkFirstMonitorService's 450ms poll loop performs O(1)
+ * memory lookups with zero repeated SharedPreferences reads or JSON parsing.
+ */
+object LockRuleStore {
+  private const val PREFS_NAME = "think_first_lock_rules"
+  private const val KEY_RULES_JSON = "protected_rules_json"
+  private const val KEY_SCHEDULE_JSON = "protection_schedule_json"
+
+  private val DEFAULT_SCHEDULE = ScheduleWindow(
+    enabled = false,
+    startMinutes = 0,
+    endMinutes = 0,
+  )
+
+  @Volatile
+  private var cachedRules: Map<String, LockRule>? = null
+
+  @Volatile
+  private var cachedSchedule: ScheduleWindow? = null
+
+  /**
+   * Persist serialized package rules synchronously via commit() and refresh
+   * the in-memory cache so unlockUntil is guaranteed visible before app launch.
+   */
+  fun syncRules(context: Context, rulesJson: String): Boolean {
+    val parsed = parseRules(rulesJson)
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val saved = prefs.edit().putString(KEY_RULES_JSON, rulesJson).commit()
+    if (saved) {
+      cachedRules = parsed
+    }
+    return saved
+  }
+
+  /**
+   * Persist optional protection schedule ({ enabled, startMinutes, endMinutes }) synchronously
+   * and refresh the in-memory cache.
+   */
+  fun syncSchedule(context: Context, scheduleJson: String): Boolean {
+    val parsed = parseSchedule(scheduleJson)
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val saved = prefs.edit().putString(KEY_SCHEDULE_JSON, scheduleJson).commit()
+    if (saved) {
+      cachedSchedule = parsed
+    }
+    return saved
+  }
+
+  /**
+   * Returns true if at least one app is currently marked isProtected = true.
+   */
+  fun hasProtectedApps(context: Context): Boolean {
+    return getRules(context).values.any { it.isProtected }
+  }
+
+  /**
+   * Check whether local wall-clock time falls inside the active schedule.
+   */
+  fun isWithinSchedule(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
+    return getSchedule(context).isWithin(nowMs)
   }
 
   /**
@@ -112,38 +116,91 @@ object LockRuleStore {
     val normalizedPackage = rawPackageName.trim().lowercase(Locale.ROOT)
     if (normalizedPackage.isEmpty()) return null
 
+    val rule = getRules(context)[normalizedPackage] ?: return null
+    if (!rule.isProtected) return null
+
+    if (rule.unlockUntil != null && rule.unlockUntil > nowMs) {
+      return null
+    }
+
+    return rule
+  }
+
+  private fun getRules(context: Context): Map<String, LockRule> {
+    cachedRules?.let { return it }
+
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val rawJson = prefs.getString(KEY_RULES_JSON, null) ?: return null
-
-    val root = try {
-      JSONObject(rawJson)
-    } catch (_: Exception) {
-      return null
-    }
-
-    val entry = root.optJSONObject(normalizedPackage) ?: return null
-    val isProtected = entry.optBoolean("isProtected", false)
-    if (!isProtected) return null
-
-    val unlockUntil: Long? = if (entry.isNull("unlockUntil")) {
-      null
+    val rawJson = prefs.getString(KEY_RULES_JSON, null)
+    val loaded = if (rawJson == null) {
+      emptyMap()
     } else {
-      val parsed = entry.optLong("unlockUntil", 0L)
-      if (parsed > 0L) parsed else null
+      try {
+        parseRules(rawJson)
+      } catch (_: Exception) {
+        emptyMap()
+      }
+    }
+    cachedRules = loaded
+    return loaded
+  }
+
+  private fun getSchedule(context: Context): ScheduleWindow {
+    cachedSchedule?.let { return it }
+
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val rawSchedule = prefs.getString(KEY_SCHEDULE_JSON, null)
+    val loaded = if (rawSchedule == null) {
+      DEFAULT_SCHEDULE
+    } else {
+      try {
+        parseSchedule(rawSchedule)
+      } catch (_: Exception) {
+        DEFAULT_SCHEDULE
+      }
+    }
+    cachedSchedule = loaded
+    return loaded
+  }
+
+  private fun parseRules(rulesJson: String): Map<String, LockRule> {
+    val root = JSONObject(rulesJson)
+    val map = HashMap<String, LockRule>()
+    val keys = root.keys()
+
+    while (keys.hasNext()) {
+      val rawKey = keys.next()
+      val normalizedPackage = rawKey.trim().lowercase(Locale.ROOT)
+      if (normalizedPackage.isEmpty()) continue
+
+      val entry = root.optJSONObject(rawKey) ?: continue
+      val appId = entry.optString("appId", "").trim()
+      if (appId.isEmpty()) continue
+
+      val isProtected = entry.optBoolean("isProtected", false)
+      val unlockUntil: Long? = if (entry.isNull("unlockUntil")) {
+        null
+      } else {
+        val parsed = entry.optLong("unlockUntil", 0L)
+        if (parsed > 0L) parsed else null
+      }
+
+      map[normalizedPackage] = LockRule(
+        appId = appId,
+        packageName = normalizedPackage,
+        isProtected = isProtected,
+        unlockUntil = unlockUntil,
+      )
     }
 
-    if (unlockUntil != null && unlockUntil > nowMs) {
-      return null
-    }
+    return map
+  }
 
-    val appId = entry.optString("appId", "").trim()
-    if (appId.isEmpty()) return null
-
-    return LockRule(
-      appId = appId,
-      packageName = normalizedPackage,
-      isProtected = true,
-      unlockUntil = unlockUntil,
+  private fun parseSchedule(scheduleJson: String): ScheduleWindow {
+    val obj = JSONObject(scheduleJson)
+    return ScheduleWindow(
+      enabled = obj.optBoolean("enabled", false),
+      startMinutes = obj.optInt("startMinutes", 0),
+      endMinutes = obj.optInt("endMinutes", 0),
     )
   }
 }

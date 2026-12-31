@@ -1,19 +1,12 @@
 /**
- * Lock Screen - Math Challenge (Milestone 3 & 4)
- * 
- * This is the main challenge screen that appears when user tries to
- * open a protected app. It shows:
- * 
- * 1. Math problem based on user's difficulty setting
- * 2. Input field for answer
- * 3. Motivational messages
- * 4. Cooldown screen if user exceeded max attempts
- * 5. Success screen with countdown before unlocking
- * 
- * Flow:
- * - Correct answer → unlock app for X minutes → return to previous screen
- * - Wrong answer → new problem, increment attempts
- * - Max attempts → cooldown screen with countdown
+ * Lock Screen — Thin Presentation View over the Challenge Engine
+ *
+ * Delegates all domain state and accounting invariants (session persistence,
+ * double-block suppression, unlock, cooldown entry/recovery, and resisted
+ * timeSavedMinutes) to `useChallengeStore`.
+ *
+ * Keeps only view concerns here: text input, visual feedback & presentation
+ * delays, haptics, and navigation / native handoff (`launchApp`, `goToHome`).
  */
 
 import { useState, useEffect, useMemo, useRef } from 'react';
@@ -36,6 +29,7 @@ import {
   Typography,
   Spacing,
   BorderRadius,
+  TIMING,
   SUCCESS_MESSAGES,
   RETRY_MESSAGES,
   COOLDOWN_MESSAGES,
@@ -43,30 +37,19 @@ import {
 import { useTheme } from '@/src/hooks/use-theme';
 import { useAppsStore } from '@/src/stores/apps.store';
 import { useSettingsStore } from '@/src/stores/settings.store';
-import { useStatisticsStore } from '@/src/stores/statistics.store';
-import { generateMathProblem, validateAnswer } from '@/src/services/math.service';
+import { useChallengeStore } from '@/src/stores/challenge.store';
+import { useLifecycleStore } from '@/src/stores/lifecycle.store';
 import { HapticsService } from '@/src/services/haptics.service';
-import {
-  getSession,
-  recordFailedAttempt,
-  resetSession,
-} from '@/src/services/challenge.service';
-import {
-  formatCountdown,
-  getMillisRemaining,
-  isActive,
-} from '@/src/services/time.service';
+import { formatCountdown } from '@/src/services/time.service';
 import {
   isNativeModuleAvailable,
   launchApp,
   goToHome,
 } from '@/src/services/app-lock.service';
 import { AppIcon } from '@/src/components/AppIcon';
-import { MathProblem, ChallengeSession } from '@/src/types';
 
-/**
- * Pick a random message from an array
- */
+const RETRY_FEEDBACK_MS = 1200;
+
 function pickMessage(messages: string[]): string {
   return messages[Math.floor(Math.random() * messages.length)];
 }
@@ -81,33 +64,32 @@ export default function LockScreen() {
     targetPackage?: string;
   }>();
   const isNativeIntercept = Boolean(targetPackage && isNativeModuleAvailable());
-  const { apps, unlockApp, incrementBlockCount } = useAppsStore();
-  const { settings } = useSettingsStore();
-  const {
-    incrementBlocks,
-    incrementSuccessfulUnlocks,
-    incrementFailedAttempts,
-    addTimeSaved,
-  } = useStatisticsStore();
 
-  const [problem, setProblem] = useState<MathProblem | null>(null);
+  const apps = useAppsStore((state) => state.apps);
+  const settings = useSettingsStore((state) => state.settings);
+  const currentTime = useLifecycleStore((state) => state.now);
+  const {
+    status,
+    problem,
+    attempts,
+    cooldownUntil,
+    startChallenge,
+    submitAnswer,
+    advanceToNextProblem,
+    abandonChallenge,
+  } = useChallengeStore();
+
   const [userAnswer, setUserAnswer] = useState('');
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error' | null;
     message: string;
   }>({ type: null, message: '' });
-  const [session, setSession] = useState<ChallengeSession | null>(null);
-  const [, setCurrentTime] = useState(Date.now());
   const [isProcessing, setIsProcessing] = useState(false);
-  const [isInitialized, setIsInitialized] = useState(false);
-  const didRecordBlock = useRef(false);
-  const didUnlock = useRef(false);
-  const didAwardTimeSaved = useRef(false);
+
   const hasExited = useRef(false);
   const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unlockTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Find the app being challenged
   const app = useMemo(() => apps.find((a) => a.id === appId), [apps, appId]);
 
   const clearPendingTimeouts = () => {
@@ -121,109 +103,36 @@ export default function LockScreen() {
     }
   };
 
-  /**
-   * Award estimated time saved (3 min) once per block when the user
-   * resists opening the app (walks away or gets stopped by cooldown).
-   */
-  const awardTimeSavedIfResisted = async () => {
-    if (
-      didRecordBlock.current &&
-      !didUnlock.current &&
-      !didAwardTimeSaved.current
-    ) {
-      didAwardTimeSaved.current = true;
-      await addTimeSaved(3);
-    }
-  };
-
-  /**
-   * Initialize: reset per-app challenge state, load session, record block if newly
-   * intercepted, and generate problem.
-   *
-   * Keyed on appId so routing a new app into an already-mounted LockScreen
-   * (e.g. via Android singleTask deep links) cleanly resets refs and timers.
-   */
+  // Start/reset challenge whenever appId changes (including Android singleTask reuse)
   useEffect(() => {
-    let cancelled = false;
-
     clearPendingTimeouts();
-    didRecordBlock.current = false;
-    didUnlock.current = false;
-    didAwardTimeSaved.current = false;
     hasExited.current = false;
-    setIsInitialized(false);
-    setProblem(null);
     setUserAnswer('');
     setFeedback({ type: null, message: '' });
-    setSession(null);
     setIsProcessing(false);
 
-    const init = async () => {
-      const targetApp = useAppsStore.getState().apps.find((a) => a.id === appId);
-      if (!targetApp) {
-        if (!cancelled) {
-          setIsInitialized(true);
-        }
-        return;
-      }
-
-      // Load session state (auto-clears expired cooldowns)
-      const existingSession = await getSession(targetApp.id);
-      if (cancelled) return;
-      setSession(existingSession);
-
-      const alreadyInCooldown =
-        !!existingSession?.cooldownUntil &&
-        existingSession.cooldownUntil > Date.now();
-      const alreadyUnlocked = isActive(targetApp.unlockUntil);
-
-      // Only count a new block when the app wasn't already unlocked or mid-cooldown
-      if (!alreadyInCooldown && !alreadyUnlocked) {
-        didRecordBlock.current = true;
-        await incrementBlockCount(targetApp.id);
-        await incrementBlocks();
-        if (cancelled) return;
-      }
-
-      if (!alreadyInCooldown) {
-        setProblem(
-          generateMathProblem(useSettingsStore.getState().settings.difficulty)
-        );
-      }
-      setIsInitialized(true);
-    };
-
-    void init();
+    if (appId) {
+      void startChallenge(appId);
+    }
 
     return () => {
-      cancelled = true;
       clearPendingTimeouts();
-      // If screen unmounts or switches apps without unlocking, credit time saved
-      void awardTimeSavedIfResisted();
+      void abandonChallenge();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appId]);
 
-  /**
-   * Tick every second only while a cooldown timer is active
-   */
-  const hasCooldownTarget = !!session?.cooldownUntil;
+  // Clear stale cooldown feedback automatically when shared clock recovers into a challenge
+  const inCooldown = status === 'cooldown' && cooldownUntil !== null;
   useEffect(() => {
-    if (!hasCooldownTarget) return;
+    if (status === 'challenging') {
+      setFeedback({ type: null, message: '' });
+      setUserAnswer('');
+      setIsProcessing(false);
+    }
+  }, [status]);
 
-    setCurrentTime(Date.now());
-    const interval = setInterval(() => {
-      setCurrentTime(Date.now());
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [hasCooldownTarget]);
-
-  /**
-   * Handle Android hardware back press:
-   * - In native interception mode, route to Android Home so the user cannot
-   *   bypass the lock screen back into the blocked app.
-   * - In preview mode, allow normal back navigation to Think First tabs.
-   */
+  // Android hardware back: route to Home in native interception mode
   useEffect(() => {
     if (Platform.OS === 'android') {
       const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -238,77 +147,27 @@ export default function LockScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isNativeIntercept]);
 
-  /**
-   * Check if user is currently in cooldown
-   */
-  const cooldownRemaining = session?.cooldownUntil
-    ? getMillisRemaining(session.cooldownUntil)
+  const cooldownRemaining = cooldownUntil
+    ? Math.max(0, cooldownUntil - currentTime)
     : 0;
-  const inCooldown = cooldownRemaining > 0;
 
-  /**
-   * Recover automatically when a cooldown expires while the user stays on-screen:
-   * clear the expired session and generate a fresh math challenge.
-   */
-  useEffect(() => {
-    if (
-      !isInitialized ||
-      !app ||
-      inCooldown ||
-      problem !== null ||
-      didUnlock.current
-    ) {
-      return;
-    }
-
-    let cancelled = false;
-    const recoverFromCooldown = async () => {
-      const freshSession = await getSession(app.id);
-      if (cancelled) return;
-      setSession(freshSession);
-      setFeedback({ type: null, message: '' });
-      setUserAnswer('');
-      setIsProcessing(false);
-      setProblem(
-        generateMathProblem(useSettingsStore.getState().settings.difficulty)
-      );
-    };
-
-    void recoverFromCooldown();
-    return () => {
-      cancelled = true;
-    };
-  }, [isInitialized, app, inCooldown, problem]);
-
-  /**
-   * Handle user submitting an answer
-   */
   const handleSubmit = async () => {
-    if (!problem || !app || isProcessing || didUnlock.current || inCooldown) {
+    if (isProcessing || status !== 'challenging' || !problem) {
       return;
     }
 
     setIsProcessing(true);
+    const outcome = await submitAnswer(userAnswer);
 
-    const isCorrect = validateAnswer(userAnswer, problem.answer);
+    if (outcome.kind === 'ignored') {
+      setIsProcessing(false);
+      return;
+    }
 
-    if (isCorrect) {
-      // CORRECT ANSWER — user chose to proceed into the app
-      didUnlock.current = true;
+    if (outcome.kind === 'unlocked') {
       void HapticsService.success(settings.hapticsEnabled);
       setFeedback({ type: 'success', message: pickMessage(SUCCESS_MESSAGES) });
 
-      // Update stats
-      await incrementSuccessfulUnlocks();
-
-      // Unlock the app
-      await unlockApp(app.id, settings.unlockDuration);
-
-      // Reset session
-      await resetSession(app.id);
-
-      // Keep isProcessing=true through celebration so user cannot double-submit.
-      // After celebration, hand off to target app (native mode) or return to tabs.
       clearPendingTimeouts();
       unlockTimeoutRef.current = setTimeout(() => {
         unlockTimeoutRef.current = null;
@@ -326,61 +185,36 @@ export default function LockScreen() {
             router.back();
           }
         }
-      }, 1500);
+      }, TIMING.SUCCESS_MESSAGE_DURATION);
       return;
     }
 
-    // WRONG ANSWER
-    const updatedSession = await recordFailedAttempt(
-      app.id,
-      settings.maxAttempts,
-      settings.cooldownDuration
-    );
-    setSession(updatedSession);
-    await incrementFailedAttempts();
-
-    // Check if entered cooldown
-    if (
-      updatedSession.cooldownUntil &&
-      updatedSession.cooldownUntil > Date.now()
-    ) {
-      // Enter cooldown mode — block succeeded in deterring immediate access
+    if (outcome.kind === 'cooldown') {
       void HapticsService.warning(settings.hapticsEnabled);
-      await awardTimeSavedIfResisted();
-      setFeedback({
-        type: 'error',
-        message: pickMessage(COOLDOWN_MESSAGES),
-      });
-      setProblem(null);
+      setFeedback({ type: 'error', message: pickMessage(COOLDOWN_MESSAGES) });
       setUserAnswer('');
       setIsProcessing(false);
-    } else {
-      // Show retry message and keep input locked until the next problem loads
-      void HapticsService.error(settings.hapticsEnabled);
-      setFeedback({ type: 'error', message: pickMessage(RETRY_MESSAGES) });
-      clearPendingTimeouts();
-      retryTimeoutRef.current = setTimeout(() => {
-        retryTimeoutRef.current = null;
-        setProblem(
-          generateMathProblem(useSettingsStore.getState().settings.difficulty)
-        );
-        setUserAnswer('');
-        setFeedback({ type: null, message: '' });
-        setIsProcessing(false);
-      }, 1200);
+      return;
     }
+
+    // Retry with new math problem after brief feedback flash
+    void HapticsService.error(settings.hapticsEnabled);
+    setFeedback({ type: 'error', message: pickMessage(RETRY_MESSAGES) });
+    clearPendingTimeouts();
+    retryTimeoutRef.current = setTimeout(() => {
+      retryTimeoutRef.current = null;
+      advanceToNextProblem();
+      setUserAnswer('');
+      setFeedback({ type: null, message: '' });
+      setIsProcessing(false);
+    }, RETRY_FEEDBACK_MS);
   };
 
-  /**
-   * Exit lock screen without unlocking — user chose not to open the app.
-   * In native interception mode, send the user to Android Home instead of
-   * returning into the blocked app.
-   */
   const handleExit = async () => {
     if (hasExited.current) return;
     hasExited.current = true;
     clearPendingTimeouts();
-    await awardTimeSavedIfResisted();
+    await abandonChallenge();
     if (isNativeIntercept) {
       await goToHome();
       if (router.canGoBack()) {
@@ -407,7 +241,7 @@ export default function LockScreen() {
   }
 
   // COOLDOWN SCREEN
-  if (inCooldown) {
+  if (inCooldown && cooldownRemaining > 0) {
     return (
       <SafeAreaView style={styles.container} edges={['top', 'bottom']} testID="cooldown-screen">
         <View style={styles.headerRow}>
@@ -429,7 +263,7 @@ export default function LockScreen() {
 
           <Text style={styles.cooldownTitle}>Take a Breath</Text>
           <Text style={styles.cooldownMessage}>
-            {feedback.message || 'Time for a break — you\'ve got this!'}
+            {feedback.message || "Time for a break — you've got this!"}
           </Text>
 
           <View style={styles.cooldownTimerContainer}>
@@ -558,10 +392,10 @@ export default function LockScreen() {
           </View>
 
           {/* Attempt Counter */}
-          {session && session.attempts > 0 && (
+          {attempts > 0 && (
             <View style={styles.attemptContainer}>
               <Text style={styles.attemptText}>
-                Attempt {session.attempts} of {settings.maxAttempts}
+                Attempt {attempts} of {settings.maxAttempts}
               </Text>
               <View style={styles.attemptDots}>
                 {Array.from({ length: settings.maxAttempts }).map((_, i) => (
@@ -569,7 +403,7 @@ export default function LockScreen() {
                     key={i}
                     style={[
                       styles.attemptDot,
-                      i < session.attempts && styles.attemptDotFilled,
+                      i < attempts && styles.attemptDotFilled,
                     ]}
                   />
                 ))}
@@ -637,7 +471,6 @@ const createStyles = (colors: ColorPalette) =>
       fontSize: Typography.sizes.base,
       fontWeight: Typography.weights.semibold,
     },
-    // App info
     appInfoContainer: {
       alignItems: 'center',
       marginBottom: Spacing.xl,
@@ -659,7 +492,6 @@ const createStyles = (colors: ColorPalette) =>
       fontWeight: Typography.weights.semibold,
       letterSpacing: 1,
     },
-    // Challenge card
     challengeCard: {
       backgroundColor: colors.surface,
       padding: Spacing.xl,
@@ -726,7 +558,6 @@ const createStyles = (colors: ColorPalette) =>
       fontSize: Typography.sizes.lg,
       fontWeight: Typography.weights.semibold,
     },
-    // Attempts
     attemptContainer: {
       alignItems: 'center',
       marginTop: Spacing.xl,
@@ -749,7 +580,6 @@ const createStyles = (colors: ColorPalette) =>
     attemptDotFilled: {
       backgroundColor: colors.error,
     },
-    // Difficulty
     difficultyBadge: {
       marginTop: Spacing.xl,
       alignSelf: 'center',
@@ -764,7 +594,6 @@ const createStyles = (colors: ColorPalette) =>
       fontWeight: Typography.weights.bold,
       letterSpacing: 1,
     },
-    // Cooldown
     cooldownIconContainer: {
       alignItems: 'center',
       marginBottom: Spacing.lg,

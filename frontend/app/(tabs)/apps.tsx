@@ -8,7 +8,7 @@
  * - Search/filter apps and add custom apps manually
  */
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -20,7 +20,6 @@ import {
   Modal,
   KeyboardAvoidingView,
   Platform,
-  AppState,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -34,18 +33,15 @@ import {
 import { useTheme } from '@/src/hooks/use-theme';
 import { useAppsStore } from '@/src/stores/apps.store';
 import { useSettingsStore } from '@/src/stores/settings.store';
-import { AppLockPermissions, InstalledApp, ProtectedApp } from '@/src/types';
+import { useLifecycleStore } from '@/src/stores/lifecycle.store';
+import {
+  deriveProtectionStatus,
+  useProtectionStore,
+} from '@/src/stores/protection.store';
+import { InstalledApp, ProtectedApp } from '@/src/types';
 import { formatCountdown } from '@/src/services/time.service';
 import { HapticsService } from '@/src/services/haptics.service';
-import {
-  checkPermissions,
-  getInstalledApps,
-  openBatteryOptimizationSettings,
-  openOverlaySettings,
-  openUsageAccessSettings,
-  requestNotificationPermission,
-  startMonitoring,
-} from '@/src/services/app-lock.service';
+import { requestNotificationPermission } from '@/src/services/app-lock.service';
 import { AppIcon } from '@/src/components/AppIcon';
 import { AppLockSetupModal } from '@/src/components/AppLockSetupModal';
 import { useRouter } from 'expo-router';
@@ -59,12 +55,24 @@ export default function AppsScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
-  const { apps, addApp, removeApp, toggleProtection, lockApp, checkAndUpdateTimers } = useAppsStore();
+  const { apps, addApp, removeApp, toggleProtection, lockApp } = useAppsStore();
   const hapticsEnabled = useSettingsStore((state) => state.settings.hapticsEnabled);
+  const currentTime = useLifecycleStore((state) => state.now);
+  const {
+    permissions,
+    installedApps,
+    isRefreshingApps,
+    refreshStatus,
+    refreshInstalledApps,
+    openSetupSettings,
+    restartMonitoring,
+  } = useProtectionStore();
+
   const protectedCount = useMemo(
     () => apps.filter((a) => a.isProtected).length,
     [apps]
   );
+  const protectionStatus = deriveProtectionStatus(permissions, protectedCount);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -72,55 +80,7 @@ export default function AppsScreen() {
   const [customPackage, setCustomPackage] = useState('');
   const [customError, setCustomError] = useState<string | null>(null);
   const [appToDelete, setAppToDelete] = useState<ProtectedApp | null>(null);
-  const [currentTime, setCurrentTime] = useState(Date.now());
-  const [permissions, setPermissions] = useState<AppLockPermissions | null>(null);
-  const [installedApps, setInstalledApps] = useState<InstalledApp[]>([]);
   const [showSetupModal, setShowSetupModal] = useState(false);
-
-  // Check native Android permissions and installed apps on mount & foreground return
-  useEffect(() => {
-    let active = true;
-    const refreshNativeStatus = async () => {
-      const perms = await checkPermissions();
-      if (!active) return;
-      setPermissions(perms);
-
-      if (perms.isNativeSupported) {
-        const deviceApps = await getInstalledApps();
-        if (active) {
-          setInstalledApps(deviceApps);
-        }
-      }
-    };
-
-    void refreshNativeStatus();
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') {
-        void refreshNativeStatus();
-      }
-    });
-    return () => {
-      active = false;
-      sub.remove();
-    };
-  }, []);
-
-  const hasActiveTimers = useMemo(
-    () => apps.some((a) => a.unlockUntil !== null),
-    [apps]
-  );
-
-  // Tick every second only while at least one app has an active unlock timer
-  useEffect(() => {
-    if (!hasActiveTimers) return;
-
-    setCurrentTime(Date.now());
-    const interval = setInterval(() => {
-      setCurrentTime(Date.now());
-      void checkAndUpdateTimers();
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [hasActiveTimers, checkAndUpdateTimers]);
 
   const availableSuggestions = useMemo(() => {
     const addedPackages = new Set(apps.map((a) => a.packageName.trim().toLowerCase()));
@@ -172,6 +132,9 @@ export default function AppsScreen() {
       blockedCount: 0,
     };
     await addApp(newApp);
+    if (permissions.isNativeSupported) {
+      await refreshStatus();
+    }
   };
 
   const handleAddInstalled = async (installed: InstalledApp) => {
@@ -186,9 +149,8 @@ export default function AppsScreen() {
       blockedCount: 0,
     };
     await addApp(newApp);
-    if (permissions?.isNativeSupported) {
-      const updated = await checkPermissions();
-      setPermissions(updated);
+    if (permissions.isNativeSupported) {
+      await refreshStatus();
     }
   };
 
@@ -197,24 +159,14 @@ export default function AppsScreen() {
     setShowSetupModal(true);
   };
 
-  const handleOpenUsageAccessSettings = async () => {
-    await openUsageAccessSettings();
-  };
-
-  const handleOpenOverlaySettings = async () => {
-    await openOverlaySettings();
-  };
-
-  const handleOpenBatterySettings = async () => {
-    await openBatteryOptimizationSettings();
-  };
-
   const handleRestartMonitoring = async () => {
     void HapticsService.selection(hapticsEnabled);
-    await requestNotificationPermission();
-    await startMonitoring();
-    const updated = await checkPermissions();
-    setPermissions(updated);
+    await restartMonitoring();
+  };
+
+  const handleRefreshInstalledApps = async () => {
+    void HapticsService.selection(hapticsEnabled);
+    await refreshInstalledApps();
   };
 
   const handleRelockNow = async (appId: string) => {
@@ -259,11 +211,18 @@ export default function AppsScreen() {
     void HapticsService.selection(hapticsEnabled);
     await removeApp(appToDelete.id);
     setAppToDelete(null);
+    if (permissions.isNativeSupported) {
+      await refreshStatus();
+    }
   };
 
   const handleToggle = (appId: string) => {
     void HapticsService.selection(hapticsEnabled);
-    void toggleProtection(appId);
+    void toggleProtection(appId).then(() => {
+      if (permissions.isNativeSupported) {
+        void refreshStatus();
+      }
+    });
   };
 
   const handleTestLock = (appId: string) => {
@@ -316,7 +275,7 @@ export default function AppsScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Native Android Auto-Blocking Status Banner */}
-        {permissions?.isNativeSupported && !permissions.canDetectApps && (
+        {protectionStatus === 'setup_required' && (
           <View style={styles.permissionBanner} testID="enable-auto-block-card">
             <View style={styles.permissionBannerHeader}>
               <MaterialIcons name="shield" size={24} color={colors.warning} />
@@ -341,44 +300,39 @@ export default function AppsScreen() {
           </View>
         )}
 
-        {permissions?.isNativeSupported &&
-          permissions.canDetectApps &&
-          protectedCount > 0 &&
-          !permissions.isMonitoringActive && (
-            <View style={styles.permissionBanner} testID="monitor-paused-banner">
-              <View style={styles.permissionBannerHeader}>
-                <MaterialIcons name="pause-circle-outline" size={24} color={colors.warning} />
-                <View style={styles.permissionBannerTextWrap}>
-                  <Text style={styles.permissionBannerTitle}>
-                    Protection Service Paused
-                  </Text>
-                  <Text style={styles.permissionBannerSubtitle}>
-                    Android paused background monitoring. Tap Restart to resume automatic blocking.
-                  </Text>
-                </View>
+        {protectionStatus === 'paused' && (
+          <View style={styles.permissionBanner} testID="monitor-paused-banner">
+            <View style={styles.permissionBannerHeader}>
+              <MaterialIcons name="pause-circle-outline" size={24} color={colors.warning} />
+              <View style={styles.permissionBannerTextWrap}>
+                <Text style={styles.permissionBannerTitle}>
+                  Protection Service Paused
+                </Text>
+                <Text style={styles.permissionBannerSubtitle}>
+                  Android paused background monitoring. Tap Restart to resume automatic blocking.
+                </Text>
               </View>
-              <TouchableOpacity
-                style={styles.permissionBannerButton}
-                onPress={handleRestartMonitoring}
-                testID="restart-protection-button"
-              >
-                <Text style={styles.permissionBannerButtonText}>Restart Protection</Text>
-              </TouchableOpacity>
             </View>
-          )}
+            <TouchableOpacity
+              style={styles.permissionBannerButton}
+              onPress={handleRestartMonitoring}
+              testID="restart-protection-button"
+            >
+              <Text style={styles.permissionBannerButtonText}>Restart Protection</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
-        {permissions?.isNativeSupported &&
-          permissions.canDetectApps &&
-          (protectedCount === 0 || permissions.isMonitoringActive) && (
-            <View style={styles.activeBanner} testID="auto-block-active-badge">
-              <MaterialIcons name="verified-user" size={18} color={colors.success} />
-              <Text style={styles.activeBannerText}>
-                {protectedCount === 0
-                  ? 'Permissions granted · Add an app to activate blocking'
-                  : 'Automatic app blocking is active'}
-              </Text>
-            </View>
-          )}
+        {(protectionStatus === 'needs_app' || protectionStatus === 'active') && (
+          <View style={styles.activeBanner} testID="auto-block-active-badge">
+            <MaterialIcons name="verified-user" size={18} color={colors.success} />
+            <Text style={styles.activeBannerText}>
+              {protectionStatus === 'needs_app'
+                ? 'Permissions granted · Add an app to activate blocking'
+                : 'Automatic app blocking is active'}
+            </Text>
+          </View>
+        )}
 
         {/* Empty state - no apps at all */}
         {apps.length === 0 && filteredSuggestions.length > 0 && (
@@ -433,7 +387,24 @@ export default function AppsScreen() {
         {/* Installed Device Apps Section (Android native builds) */}
         {filteredInstalledApps.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Installed on This Device</Text>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>Installed on This Device</Text>
+              <TouchableOpacity
+                style={styles.refreshAppsButton}
+                onPress={handleRefreshInstalledApps}
+                disabled={isRefreshingApps}
+                testID="refresh-installed-apps"
+              >
+                <MaterialIcons
+                  name="refresh"
+                  size={18}
+                  color={isRefreshingApps ? colors.textLight : colors.primary}
+                />
+                <Text style={styles.refreshAppsText}>
+                  {isRefreshingApps ? 'Refreshing…' : 'Refresh'}
+                </Text>
+              </TouchableOpacity>
+            </View>
             {filteredInstalledApps.map((deviceApp) => (
               <SuggestionItem
                 key={deviceApp.packageName}
@@ -576,9 +547,15 @@ export default function AppsScreen() {
         visible={showSetupModal}
         permissions={permissions}
         onClose={() => setShowSetupModal(false)}
-        onGrantUsageAccess={handleOpenUsageAccessSettings}
-        onGrantOverlay={handleOpenOverlaySettings}
-        onGrantBattery={handleOpenBatterySettings}
+        onGrantUsageAccess={() => {
+          void openSetupSettings('usage');
+        }}
+        onGrantOverlay={() => {
+          void openSetupSettings('overlay');
+        }}
+        onGrantBattery={() => {
+          void openSetupSettings('battery');
+        }}
       />
     </SafeAreaView>
   );
@@ -827,6 +804,25 @@ const createStyles = (colors: ColorPalette) =>
     },
     section: {
       marginBottom: Spacing.lg,
+    },
+    sectionHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: Spacing.md,
+      marginTop: Spacing.sm,
+    },
+    refreshAppsButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: Spacing.sm,
+      paddingVertical: Spacing.xs,
+    },
+    refreshAppsText: {
+      fontSize: Typography.sizes.xs,
+      fontWeight: Typography.weights.semibold,
+      color: colors.primary,
     },
     sectionTitle: {
       fontSize: Typography.sizes.lg,

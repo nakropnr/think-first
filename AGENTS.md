@@ -5,8 +5,8 @@ Think First is an offline-first **Expo SDK 54 / React Native 0.81 (TypeScript)**
 
 ## Architecture & Data-Flow Invariants
 - **Strict MVVM layering**: Keep flow unidirectional across `src/types/` → `src/services/` → `src/stores/` → `app/` routes.
-- **Storage boundary**: Never import `@react-native-async-storage/async-storage` or `expo-secure-store` directly in screens or stores. Route all persistence through `StorageService` (`frontend/src/services/storage.service.ts`), which wraps `storage` from `@/src/utils/storage` (note: `storage.setItem` / `getItem` auto-JSON-serializes values—do not double `JSON.stringify`/`JSON.parse`).
-- **Startup hydration**: Global stores (`useSettingsStore`, `useAppsStore`, `useStatisticsStore`) hydrate in `frontend/app/_layout.tsx` before hiding the splash screen. Any new persisted store must be added to `hydrateStores` in `_layout.tsx`.
+- **Storage boundary**: Never import `@react-native-async-storage/async-storage` directly in screens or stores. Route all persistence through `StorageService` (`frontend/src/services/storage.service.ts`), which owns JSON serialization, schema-default merging, per-key FIFO write queues, atomic `updateChallengeSessions()`, and a full `clearAllData()` barrier.
+- **Startup hydration**: Global stores hydrate via `useLifecycleStore.getState().hydrateAll()` (`frontend/src/stores/lifecycle.store.ts`), called from `frontend/app/_layout.tsx` before hiding the splash screen. Any new persisted store must be registered inside `lifecycle.store.ts` (`hydrateAll` and `clearAllAndReset`).
 - **Local timezone dates**: Always use `getLocalDateString()` from `frontend/src/services/time.service.ts` for daily reset/streak boundaries—never `new Date().toISOString().split('T')[0]` (which resets at UTC midnight).
 - **Stats semantics**: Increment `timeSavedMinutes` only when a block deters access (user exits the lock screen without unlocking or hits cooldown)—never when the user solves the challenge to unlock an app.
 

@@ -23,27 +23,26 @@ class ThinkFirstLockModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("ThinkFirstLock")
 
+    // Pure read-only permission and service status check (no hidden side effects)
     AsyncFunction("checkPermissions") {
       val usageStatsGranted = LockPermissions.isUsageStatsGranted(context)
       val overlayGranted = LockPermissions.isOverlayGranted(context)
       val batteryIgnored = LockPermissions.isIgnoringBatteryOptimizations(context)
       val canDetect = usageStatsGranted && overlayGranted
 
-      val startedOrActive = if (canDetect) {
-        ThinkFirstMonitorService.syncServiceState(context)
-      } else {
-        false
-      }
-      val monitoringActive = ThinkFirstMonitorService.isRunning || startedOrActive
-
       mapOf(
         "usageStatsGranted" to usageStatsGranted,
         "overlayPermissionGranted" to overlayGranted,
         "batteryOptimizationIgnored" to batteryIgnored,
-        "isMonitoringActive" to monitoringActive,
+        "isMonitoringActive" to ThinkFirstMonitorService.isRunning,
         "canDetectApps" to canDetect,
         "isNativeSupported" to true,
       )
+    }
+
+    // Explicitly reconcile foreground monitor service with current permissions + protected apps
+    AsyncFunction("reconcileMonitoring") {
+      ThinkFirstMonitorService.syncServiceState(context)
     }
 
     Function("isMonitoringActive") {
