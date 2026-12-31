@@ -2,13 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatCountdown,
-  formatDuration,
-  getMillisRemaining,
-  isActive,
   getLocalDateString,
   getRecentLocalDates,
   getShortWeekdayLabel,
-  calculateCurrentStreak,
   formatMinutesOfDay,
   isWithinSchedule,
 } from '@/src/services/time.service';
@@ -21,28 +17,7 @@ test('formatCountdown formats remaining milliseconds accurately', () => {
   assert.equal(formatCountdown(500), '0:01'); // rounds up partial seconds
 });
 
-test('formatDuration formats minutes and hours cleanly', () => {
-  assert.equal(formatDuration(5), '5 min');
-  assert.equal(formatDuration(60), '1 hr');
-  assert.equal(formatDuration(90), '1 hr 30 min');
-  assert.equal(formatDuration(120), '2 hrs');
-});
-
-test('getMillisRemaining and isActive reflect future vs expired timestamps', () => {
-  assert.equal(getMillisRemaining(null), 0);
-  assert.equal(isActive(null), false);
-
-  const past = Date.now() - 5_000;
-  assert.equal(getMillisRemaining(past), 0);
-  assert.equal(isActive(past), false);
-
-  const future = Date.now() + 30_000;
-  assert.ok(getMillisRemaining(future) > 0);
-  assert.equal(isActive(future), true);
-});
-
 test('getLocalDateString uses local calendar components rather than UTC', () => {
-  // Construct a Date using local calendar year/month/day at 00:30 AM local time
   const localEarlyMorning = new Date(2026, 11, 2, 0, 30, 0);
   assert.equal(getLocalDateString(localEarlyMorning), '2026-12-02');
 
@@ -57,44 +32,6 @@ test('getRecentLocalDates and getShortWeekdayLabel handle month/year boundaries 
   assert.deepEqual(dates, ['2025-12-30', '2025-12-31', '2026-01-01', '2026-01-02']);
   assert.equal(getShortWeekdayLabel('2026-01-02'), 'Fri');
   assert.equal(getShortWeekdayLabel('2026-01-01'), 'Thu');
-});
-
-test('calculateCurrentStreak counts consecutive days and preserves streak until end of today', () => {
-  const ref = new Date(2026, 5, 10, 14, 0, 0); // 2026-06-10
-
-  // Active today + yesterday + 2 days ago = 3
-  assert.equal(
-    calculateCurrentStreak(
-      [
-        { date: '2026-06-08', blocks: 2, timeSavedMinutes: 3 },
-        { date: '2026-06-09', blocks: 1, timeSavedMinutes: 3 },
-        { date: '2026-06-10', blocks: 4, timeSavedMinutes: 6 },
-      ],
-      ref
-    ),
-    3
-  );
-
-  // Today not active yet, yesterday + day before active = 2
-  assert.equal(
-    calculateCurrentStreak(
-      [
-        { date: '2026-06-08', blocks: 2, timeSavedMinutes: 3 },
-        { date: '2026-06-09', blocks: 1, timeSavedMinutes: 3 },
-      ],
-      ref
-    ),
-    2
-  );
-
-  // Gap yesterday breaks streak -> 0
-  assert.equal(
-    calculateCurrentStreak(
-      [{ date: '2026-06-08', blocks: 5, timeSavedMinutes: 9 }],
-      ref
-    ),
-    0
-  );
 });
 
 test('formatMinutesOfDay and isWithinSchedule handle daytime and overnight windows', () => {

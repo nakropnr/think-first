@@ -32,7 +32,7 @@ import {
   PRIVACY_POLICY_URL,
 } from '@/src/constants';
 import { useTheme } from '@/src/hooks/use-theme';
-import { useSettingsStore } from '@/src/stores/settings.store';
+import { useSettingsStore, SettingsPatch } from '@/src/stores/settings.store';
 import { useStatisticsStore } from '@/src/stores/statistics.store';
 import { useAppsStore } from '@/src/stores/apps.store';
 import { useLifecycleStore } from '@/src/stores/lifecycle.store';
@@ -44,7 +44,7 @@ import { HapticsService } from '@/src/services/haptics.service';
 import { formatMinutesOfDay } from '@/src/services/time.service';
 import { requestNotificationPermission } from '@/src/services/app-lock.service';
 import { AppLockSetupModal } from '@/src/components/AppLockSetupModal';
-import { Difficulty, ThemeMode } from '@/src/types';
+import { Difficulty, Settings, ThemeMode } from '@/src/types';
 
 interface OptionItem<T> {
   value: T;
@@ -95,31 +95,73 @@ const SCHEDULE_TIME_OPTIONS: OptionItem<number>[] = Array.from(
   }
 );
 
-type PickerModalType =
+type PickerKey =
   | 'difficulty'
   | 'unlock'
   | 'attempts'
   | 'cooldown'
   | 'theme'
   | 'scheduleStart'
-  | 'scheduleEnd'
-  | null;
+  | 'scheduleEnd';
+
+interface PickerSpec<T = any> {
+  title: string;
+  options: OptionItem<T>[];
+  getValue: (settings: Settings) => T;
+  toPatch: (value: T) => SettingsPatch;
+}
+
+const PICKER_CONFIG: Record<PickerKey, PickerSpec> = {
+  difficulty: {
+    title: 'Math Difficulty',
+    options: DIFFICULTY_OPTIONS,
+    getValue: (s) => s.difficulty,
+    toPatch: (difficulty: Difficulty) => ({ difficulty }),
+  },
+  unlock: {
+    title: 'Unlock Duration',
+    options: UNLOCK_DURATION_OPTIONS,
+    getValue: (s) => s.unlockDuration,
+    toPatch: (unlockDuration: number) => ({ unlockDuration }),
+  },
+  attempts: {
+    title: 'Max Attempts',
+    options: MAX_ATTEMPTS_OPTIONS,
+    getValue: (s) => s.maxAttempts,
+    toPatch: (maxAttempts: number) => ({ maxAttempts }),
+  },
+  cooldown: {
+    title: 'Cooldown Duration',
+    options: COOLDOWN_OPTIONS,
+    getValue: (s) => s.cooldownDuration,
+    toPatch: (cooldownDuration: number) => ({ cooldownDuration }),
+  },
+  theme: {
+    title: 'Appearance',
+    options: THEME_OPTIONS,
+    getValue: (s) => s.theme,
+    toPatch: (theme: ThemeMode) => ({ theme }),
+  },
+  scheduleStart: {
+    title: 'Schedule Start Time',
+    options: SCHEDULE_TIME_OPTIONS,
+    getValue: (s) => s.schedule.startMinutes,
+    toPatch: (startMinutes: number) => ({ schedule: { startMinutes } }),
+  },
+  scheduleEnd: {
+    title: 'Schedule End Time',
+    options: SCHEDULE_TIME_OPTIONS,
+    getValue: (s) => s.schedule.endMinutes,
+    toPatch: (endMinutes: number) => ({ schedule: { endMinutes } }),
+  },
+};
 
 export default function SettingsScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
-  const {
-    settings,
-    updateDifficulty,
-    updateUnlockDuration,
-    updateMaxAttempts,
-    updateCooldownDuration,
-    updateHapticsEnabled,
-    updateTheme,
-    updateSchedule,
-  } = useSettingsStore();
+  const { settings, updateSettings } = useSettingsStore();
   const { resetAllStats } = useStatisticsStore();
   const apps = useAppsStore((state) => state.apps);
   const clearAllAndReset = useLifecycleStore((state) => state.clearAllAndReset);
@@ -130,9 +172,11 @@ export default function SettingsScreen() {
   );
   const protectionStatus = deriveProtectionStatus(permissions, protectedCount);
 
-  const [modalType, setModalType] = useState<PickerModalType>(null);
+  const [modalType, setModalType] = useState<PickerKey | null>(null);
   const [confirmModal, setConfirmModal] = useState<'stats' | 'all' | null>(null);
   const [showSetupModal, setShowSetupModal] = useState(false);
+
+  const activePicker = modalType ? PICKER_CONFIG[modalType] : null;
 
   const handleMonitorStatusPress = async () => {
     void HapticsService.selection(settings.hapticsEnabled);
@@ -145,43 +189,22 @@ export default function SettingsScreen() {
   };
 
   const handleSelect = async (value: any) => {
+    if (!activePicker) return;
     void HapticsService.selection(settings.hapticsEnabled);
-    switch (modalType) {
-      case 'difficulty':
-        await updateDifficulty(value);
-        break;
-      case 'unlock':
-        await updateUnlockDuration(value);
-        break;
-      case 'attempts':
-        await updateMaxAttempts(value);
-        break;
-      case 'cooldown':
-        await updateCooldownDuration(value);
-        break;
-      case 'theme':
-        await updateTheme(value);
-        break;
-      case 'scheduleStart':
-        await updateSchedule({ startMinutes: value });
-        break;
-      case 'scheduleEnd':
-        await updateSchedule({ endMinutes: value });
-        break;
-    }
+    await updateSettings(activePicker.toPatch(value));
     setModalType(null);
   };
 
-  const handleToggleHaptics = async (enabled: boolean) => {
-    await updateHapticsEnabled(enabled);
-    if (enabled) {
+  const handleToggleHaptics = async (hapticsEnabled: boolean) => {
+    await updateSettings({ hapticsEnabled });
+    if (hapticsEnabled) {
       void HapticsService.selection(true);
     }
   };
 
   const handleToggleSchedule = async (enabled: boolean) => {
     void HapticsService.selection(settings.hapticsEnabled);
-    await updateSchedule({ enabled });
+    await updateSettings({ schedule: { enabled } });
   };
 
   const handleResetStats = async () => {
@@ -193,45 +216,6 @@ export default function SettingsScreen() {
     await clearAllAndReset();
     setConfirmModal(null);
     router.replace('/onboarding');
-  };
-
-  const getModalOptions = (): OptionItem<any>[] => {
-    switch (modalType) {
-      case 'difficulty': return DIFFICULTY_OPTIONS;
-      case 'unlock': return UNLOCK_DURATION_OPTIONS;
-      case 'attempts': return MAX_ATTEMPTS_OPTIONS;
-      case 'cooldown': return COOLDOWN_OPTIONS;
-      case 'theme': return THEME_OPTIONS;
-      case 'scheduleStart': return SCHEDULE_TIME_OPTIONS;
-      case 'scheduleEnd': return SCHEDULE_TIME_OPTIONS;
-      default: return [];
-    }
-  };
-
-  const getModalTitle = (): string => {
-    switch (modalType) {
-      case 'difficulty': return 'Math Difficulty';
-      case 'unlock': return 'Unlock Duration';
-      case 'attempts': return 'Max Attempts';
-      case 'cooldown': return 'Cooldown Duration';
-      case 'theme': return 'Appearance';
-      case 'scheduleStart': return 'Schedule Start Time';
-      case 'scheduleEnd': return 'Schedule End Time';
-      default: return '';
-    }
-  };
-
-  const getCurrentValue = (): any => {
-    switch (modalType) {
-      case 'difficulty': return settings.difficulty;
-      case 'unlock': return settings.unlockDuration;
-      case 'attempts': return settings.maxAttempts;
-      case 'cooldown': return settings.cooldownDuration;
-      case 'theme': return settings.theme;
-      case 'scheduleStart': return settings.schedule.startMinutes;
-      case 'scheduleEnd': return settings.schedule.endMinutes;
-      default: return null;
-    }
   };
 
   const formatThemeLabel = (theme: ThemeMode): string =>
@@ -502,14 +486,14 @@ export default function SettingsScreen() {
         />
         <View style={styles.modalContainer}>
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>{getModalTitle()}</Text>
+            <Text style={styles.modalTitle}>{activePicker?.title ?? ''}</Text>
             <TouchableOpacity onPress={() => setModalType(null)}>
               <MaterialIcons name="close" size={24} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
           <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
-            {getModalOptions().map((option) => {
-              const isSelected = getCurrentValue() === option.value;
+            {(activePicker?.options ?? []).map((option) => {
+              const isSelected = activePicker?.getValue(settings) === option.value;
               return (
                 <TouchableOpacity
                   key={String(option.value)}

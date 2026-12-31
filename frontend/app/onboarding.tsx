@@ -34,7 +34,7 @@ export default function OnboardingScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
-  const { settings, updateDifficulty, completeOnboarding } = useSettingsStore();
+  const { settings, updateSettings } = useSettingsStore();
   const [currentStep, setCurrentStep] = useState<Step>('welcome');
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty>('medium');
 
@@ -44,8 +44,10 @@ export default function OnboardingScreen() {
   const handleNext = async () => {
     void HapticsService.selection(settings.hapticsEnabled);
     if (currentStep === 'ready') {
-      await updateDifficulty(selectedDifficulty);
-      await completeOnboarding();
+      await updateSettings({
+        difficulty: selectedDifficulty,
+        isFirstLaunch: false,
+      });
       router.replace('/(tabs)');
     } else {
       const nextIndex = stepIndex + 1;
@@ -54,7 +56,7 @@ export default function OnboardingScreen() {
   };
 
   const handleSkip = async () => {
-    await completeOnboarding();
+    await updateSettings({ isFirstLaunch: false });
     router.replace('/(tabs)');
   };
 

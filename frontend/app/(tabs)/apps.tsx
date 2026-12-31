@@ -31,7 +31,11 @@ import {
   SUGGESTED_APPS,
 } from '@/src/constants';
 import { useTheme } from '@/src/hooks/use-theme';
-import { useAppsStore } from '@/src/stores/apps.store';
+import {
+  buildAppCatalog,
+  createProtectedApp,
+  useAppsStore,
+} from '@/src/stores/apps.store';
 import { useSettingsStore } from '@/src/stores/settings.store';
 import { useLifecycleStore } from '@/src/stores/lifecycle.store';
 import {
@@ -45,10 +49,6 @@ import { requestNotificationPermission } from '@/src/services/app-lock.service';
 import { AppIcon } from '@/src/components/AppIcon';
 import { AppLockSetupModal } from '@/src/components/AppLockSetupModal';
 import { useRouter } from 'expo-router';
-
-function generateId(): string {
-  return `app_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-}
 
 export default function AppsScreen() {
   const router = useRouter();
@@ -82,56 +82,18 @@ export default function AppsScreen() {
   const [appToDelete, setAppToDelete] = useState<ProtectedApp | null>(null);
   const [showSetupModal, setShowSetupModal] = useState(false);
 
-  const availableSuggestions = useMemo(() => {
-    const addedPackages = new Set(apps.map((a) => a.packageName.trim().toLowerCase()));
-    return SUGGESTED_APPS.filter((s) => !addedPackages.has(s.packageName.toLowerCase()));
-  }, [apps]);
-
-  const availableInstalledApps = useMemo(() => {
-    if (installedApps.length === 0) return [];
-    const excludedPackages = new Set([
-      ...apps.map((a) => a.packageName.trim().toLowerCase()),
-      ...SUGGESTED_APPS.map((s) => s.packageName.toLowerCase()),
-    ]);
-    return installedApps.filter(
-      (item) => !excludedPackages.has(item.packageName.trim().toLowerCase())
-    );
-  }, [apps, installedApps]);
-
-  const filteredApps = useMemo(() => {
-    if (!searchQuery.trim()) return apps;
-    const query = searchQuery.toLowerCase();
-    return apps.filter((app) => app.name.toLowerCase().includes(query));
-  }, [apps, searchQuery]);
-
-  const filteredSuggestions = useMemo(() => {
-    if (!searchQuery.trim()) return availableSuggestions;
-    const query = searchQuery.toLowerCase();
-    return availableSuggestions.filter((s) => s.name.toLowerCase().includes(query));
-  }, [availableSuggestions, searchQuery]);
-
-  const filteredInstalledApps = useMemo(() => {
-    if (!searchQuery.trim()) return availableInstalledApps;
-    const query = searchQuery.toLowerCase();
-    return availableInstalledApps.filter(
-      (item) =>
-        item.name.toLowerCase().includes(query) ||
-        item.packageName.toLowerCase().includes(query)
-    );
-  }, [availableInstalledApps, searchQuery]);
+  const {
+    protectedApps: filteredApps,
+    suggestedApps: filteredSuggestions,
+    installedApps: filteredInstalledApps,
+  } = useMemo(
+    () => buildAppCatalog(apps, SUGGESTED_APPS, installedApps, searchQuery),
+    [apps, installedApps, searchQuery]
+  );
 
   const handleAddSuggested = async (suggestion: typeof SUGGESTED_APPS[0]) => {
     void HapticsService.selection(hapticsEnabled);
-    const newApp: ProtectedApp = {
-      id: generateId(),
-      name: suggestion.name,
-      packageName: suggestion.packageName,
-      icon: suggestion.icon,
-      isProtected: true,
-      unlockUntil: null,
-      blockedCount: 0,
-    };
-    await addApp(newApp);
+    await addApp(createProtectedApp(suggestion));
     if (permissions.isNativeSupported) {
       await refreshStatus();
     }
@@ -139,16 +101,7 @@ export default function AppsScreen() {
 
   const handleAddInstalled = async (installed: InstalledApp) => {
     void HapticsService.selection(hapticsEnabled);
-    const newApp: ProtectedApp = {
-      id: generateId(),
-      name: installed.name,
-      packageName: installed.packageName,
-      icon: installed.icon || '📱',
-      isProtected: true,
-      unlockUntil: null,
-      blockedCount: 0,
-    };
-    await addApp(newApp);
+    await addApp(createProtectedApp(installed));
     if (permissions.isNativeSupported) {
       await refreshStatus();
     }
@@ -176,19 +129,11 @@ export default function AppsScreen() {
 
   const handleAddCustom = async () => {
     const name = customName.trim();
-    const pkg = customPackage.trim();
     if (!name) return;
 
-    const newApp: ProtectedApp = {
-      id: generateId(),
-      name,
-      packageName: pkg || `custom.${name.toLowerCase().replace(/\s+/g, '.')}`,
-      icon: '📱',
-      isProtected: true,
-      unlockUntil: null,
-      blockedCount: 0,
-    };
-    const added = await addApp(newApp);
+    const added = await addApp(
+      createProtectedApp({ name, packageName: customPackage })
+    );
     if (!added) {
       setCustomError('An app with this package name is already protected.');
       return;

@@ -22,7 +22,11 @@ import {
   BorderRadius,
 } from '@/src/constants';
 import { useTheme } from '@/src/hooks/use-theme';
-import { useStatisticsStore } from '@/src/stores/statistics.store';
+import {
+  buildWeeklyActivityBars,
+  getMotivationalMessage,
+  useStatisticsStore,
+} from '@/src/stores/statistics.store';
 import { useAppsStore } from '@/src/stores/apps.store';
 import { useSettingsStore } from '@/src/stores/settings.store';
 import { useLifecycleStore } from '@/src/stores/lifecycle.store';
@@ -31,9 +35,6 @@ import { HapticsService } from '@/src/services/haptics.service';
 import {
   formatCountdown,
   formatMinutesOfDay,
-  getLocalDateString,
-  getRecentLocalDates,
-  getShortWeekdayLabel,
   isWithinSchedule,
 } from '@/src/services/time.service';
 
@@ -46,43 +47,6 @@ function getGreeting(): string {
   if (hour < 17) return 'Good afternoon! 🌤️';
   if (hour < 21) return 'Good evening! 🌆';
   return 'Working late? 🌙';
-}
-
-/**
- * Get motivational message based on stats
- */
-function getMotivationalMessage(blocksToday: number, timeSaved: number): {
-  emoji: string;
-  message: string;
-} {
-  if (blocksToday === 0) {
-    return {
-      emoji: '🎯',
-      message: 'Ready to take control of your time?',
-    };
-  }
-  if (blocksToday < 3) {
-    return {
-      emoji: '🌱',
-      message: 'Great start! Every block is a win.',
-    };
-  }
-  if (blocksToday < 7) {
-    return {
-      emoji: '💪',
-      message: `You're building focus! ${timeSaved} minutes reclaimed.`,
-    };
-  }
-  if (blocksToday < 15) {
-    return {
-      emoji: '🌟',
-      message: 'You\'re doing amazing! Keep the momentum going.',
-    };
-  }
-  return {
-    emoji: '🚀',
-    message: 'Incredible focus today! You\'re unstoppable.',
-  };
 }
 
 export default function HomeScreen() {
@@ -113,22 +77,10 @@ export default function HomeScreen() {
   const scheduleActiveNow = isWithinSchedule(settings.schedule, new Date(currentTime));
 
   // Build rolling 7-day activity chart dataset
-  const weeklyBars = useMemo(() => {
-    const todayStr = getLocalDateString();
-    const dates = getRecentLocalDates(7);
-    const byDate = new Map(stats.dailyHistory.map((e) => [e.date, e.blocks]));
-    const items = dates.map((date) => ({
-      date,
-      label: getShortWeekdayLabel(date),
-      blocks: byDate.get(date) ?? 0,
-      isToday: date === todayStr,
-    }));
-    const maxBlocks = Math.max(1, ...items.map((item) => item.blocks));
-    return items.map((item) => ({
-      ...item,
-      heightPct: item.blocks > 0 ? Math.max(14, Math.round((item.blocks / maxBlocks) * 100)) : 6,
-    }));
-  }, [stats.dailyHistory]);
+  const weeklyBars = useMemo(
+    () => buildWeeklyActivityBars(stats.dailyHistory),
+    [stats.dailyHistory]
+  );
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>

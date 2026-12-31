@@ -6,7 +6,7 @@
  */
 
 import { create } from 'zustand';
-import { ProtectedApp } from '@/src/types';
+import { InstalledApp, ProtectedApp, SuggestedApp } from '@/src/types';
 import { StorageService } from '@/src/services/storage.service';
 import { useChallengeStore } from '@/src/stores/challenge.store';
 import { syncProtectedApps } from '@/src/services/app-lock.service';
@@ -16,8 +16,95 @@ async function persistAndSync(apps: ProtectedApp[]): Promise<void> {
   await syncProtectedApps(apps);
 }
 
-function normalizePackageName(packageName: string): string {
+export function normalizePackageName(packageName: string): string {
   return packageName.trim().toLowerCase();
+}
+
+export interface CreateProtectedAppInput {
+  name: string;
+  packageName?: string;
+  icon?: string | null;
+}
+
+/**
+ * Factory for creating a new ProtectedApp with normalized defaults.
+ */
+export function createProtectedApp({
+  name,
+  packageName,
+  icon,
+}: CreateProtectedAppInput): ProtectedApp {
+  const trimmedName = name.trim();
+  const trimmedPkg = packageName?.trim();
+  return {
+    id: `app_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+    name: trimmedName,
+    packageName:
+      trimmedPkg && trimmedPkg.length > 0
+        ? trimmedPkg
+        : `custom.${trimmedName.toLowerCase().replace(/\s+/g, '.')}`,
+    icon: icon && icon.trim().length > 0 ? icon.trim() : '📱',
+    isProtected: true,
+    unlockUntil: null,
+    blockedCount: 0,
+  };
+}
+
+export interface AppCatalogView {
+  protectedApps: ProtectedApp[];
+  suggestedApps: SuggestedApp[];
+  installedApps: InstalledApp[];
+}
+
+/**
+ * Deduplicate and filter Protected Apps, Suggested Apps, and installed Android
+ * device apps against a search query in one cohesive domain function.
+ */
+export function buildAppCatalog(
+  protectedApps: ProtectedApp[],
+  suggestedApps: SuggestedApp[],
+  installedApps: InstalledApp[],
+  searchQuery: string
+): AppCatalogView {
+  const addedPackages = new Set(
+    protectedApps.map((app) => normalizePackageName(app.packageName))
+  );
+  const availableSuggestions = suggestedApps.filter(
+    (s) => !addedPackages.has(normalizePackageName(s.packageName))
+  );
+
+  const excludedForInstalled = new Set<string>([
+    ...addedPackages,
+    ...suggestedApps.map((s) => normalizePackageName(s.packageName)),
+  ]);
+  const availableInstalled = installedApps.filter(
+    (item) => !excludedForInstalled.has(normalizePackageName(item.packageName))
+  );
+
+  const query = searchQuery.trim().toLowerCase();
+  if (!query) {
+    return {
+      protectedApps,
+      suggestedApps: availableSuggestions,
+      installedApps: availableInstalled,
+    };
+  }
+
+  return {
+    protectedApps: protectedApps.filter(
+      (app) =>
+        app.name.toLowerCase().includes(query) ||
+        app.packageName.toLowerCase().includes(query)
+    ),
+    suggestedApps: availableSuggestions.filter((s) =>
+      s.name.toLowerCase().includes(query)
+    ),
+    installedApps: availableInstalled.filter(
+      (item) =>
+        item.name.toLowerCase().includes(query) ||
+        item.packageName.toLowerCase().includes(query)
+    ),
+  };
 }
 
 interface AppsState {

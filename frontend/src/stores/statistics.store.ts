@@ -11,11 +11,123 @@ import { create } from 'zustand';
 import { DailyStatEntry, Statistics } from '@/src/types';
 import { StorageService } from '@/src/services/storage.service';
 import {
-  calculateCurrentStreak,
   getLocalDateString,
+  getRecentLocalDates,
+  getShortWeekdayLabel,
 } from '@/src/services/time.service';
 
 const MAX_HISTORY_DAYS = 30;
+
+export interface WeeklyActivityBar {
+  date: string;
+  label: string;
+  blocks: number;
+  isToday: boolean;
+  heightPct: number;
+}
+
+export interface MotivationalBanner {
+  emoji: string;
+  message: string;
+}
+
+/**
+ * Compute consecutive-day focus streak ending today (or yesterday if today
+ * has no blocks yet so a streak stays alive until end of day).
+ */
+export function calculateCurrentStreak(
+  dailyHistory: DailyStatEntry[],
+  referenceDate: Date = new Date()
+): number {
+  const activeDates = new Set(
+    dailyHistory.filter((entry) => entry.blocks > 0).map((entry) => entry.date)
+  );
+  if (activeDates.size === 0) return 0;
+
+  const year = referenceDate.getFullYear();
+  const month = referenceDate.getMonth();
+  const day = referenceDate.getDate();
+
+  const todayStr = getLocalDateString(referenceDate);
+  const startOffset = activeDates.has(todayStr) ? 0 : 1;
+
+  let streak = 0;
+  for (let offset = startOffset; offset < 365; offset++) {
+    const checkStr = getLocalDateString(new Date(year, month, day - offset));
+    if (activeDates.has(checkStr)) {
+      streak += 1;
+    } else {
+      break;
+    }
+  }
+
+  return streak;
+}
+
+/**
+ * Build rolling 7-day activity chart bars with normalized height percentages.
+ */
+export function buildWeeklyActivityBars(
+  dailyHistory: DailyStatEntry[],
+  referenceDate: Date = new Date()
+): WeeklyActivityBar[] {
+  const todayStr = getLocalDateString(referenceDate);
+  const dates = getRecentLocalDates(7, referenceDate);
+  const byDate = new Map(dailyHistory.map((e) => [e.date, e.blocks]));
+
+  const items = dates.map((date) => ({
+    date,
+    label: getShortWeekdayLabel(date),
+    blocks: byDate.get(date) ?? 0,
+    isToday: date === todayStr,
+  }));
+
+  const maxBlocks = Math.max(1, ...items.map((item) => item.blocks));
+  return items.map((item) => ({
+    ...item,
+    heightPct:
+      item.blocks > 0
+        ? Math.max(14, Math.round((item.blocks / maxBlocks) * 100))
+        : 6,
+  }));
+}
+
+/**
+ * Pick a motivational message tier based on today's blocks and reclaimed time.
+ */
+export function getMotivationalMessage(
+  blocksToday: number,
+  timeSaved: number
+): MotivationalBanner {
+  if (blocksToday === 0) {
+    return {
+      emoji: '🎯',
+      message: 'Ready to take control of your time?',
+    };
+  }
+  if (blocksToday < 3) {
+    return {
+      emoji: '🌱',
+      message: 'Great start! Every block is a win.',
+    };
+  }
+  if (blocksToday < 7) {
+    return {
+      emoji: '💪',
+      message: `You're building focus! ${timeSaved} minutes reclaimed.`,
+    };
+  }
+  if (blocksToday < 15) {
+    return {
+      emoji: '🌟',
+      message: "You're doing amazing! Keep the momentum going.",
+    };
+  }
+  return {
+    emoji: '🚀',
+    message: "Incredible focus today! You're unstoppable.",
+  };
+}
 
 function upsertDailyHistory(
   history: DailyStatEntry[],

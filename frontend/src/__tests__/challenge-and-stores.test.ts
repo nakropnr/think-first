@@ -10,8 +10,17 @@ import {
 import { DEFAULT_SETTINGS, STORAGE_KEYS } from '@/src/constants';
 import { useSettingsStore } from '@/src/stores/settings.store';
 import type { ThinkFirstLockNativeModule } from '@/modules/think-first-lock';
-import { useAppsStore } from '@/src/stores/apps.store';
-import { useStatisticsStore } from '@/src/stores/statistics.store';
+import {
+  buildAppCatalog,
+  createProtectedApp,
+  useAppsStore,
+} from '@/src/stores/apps.store';
+import {
+  buildWeeklyActivityBars,
+  calculateCurrentStreak,
+  getMotivationalMessage,
+  useStatisticsStore,
+} from '@/src/stores/statistics.store';
 import { useChallengeStore } from '@/src/stores/challenge.store';
 import { useLifecycleStore } from '@/src/stores/lifecycle.store';
 import { getLocalDateString } from '@/src/services/time.service';
@@ -111,8 +120,9 @@ test('Challenge Engine credits resisted timeSaved once on abandon and on singleT
 
 test('Challenge Engine enters cooldown at maxAttempts without extending it, suppresses duplicate blocks, and recovers on expiry', async () => {
   await resetAllStoresForTest();
-  await useSettingsStore.getState().updateMaxAttempts(2);
-  await useSettingsStore.getState().updateCooldownDuration(5);
+  await useSettingsStore
+    .getState()
+    .updateSettings({ maxAttempts: 2, cooldownDuration: 5 });
   await useAppsStore.getState().addApp({
     id: 'app_reddit',
     name: 'Reddit',
@@ -194,8 +204,9 @@ test('settings store persists updates and onboarding completion', async () => {
   assert.equal(useSettingsStore.getState().settings.isFirstLaunch, true);
   assert.equal(useSettingsStore.getState().settings.difficulty, 'medium');
 
-  await useSettingsStore.getState().updateDifficulty('hard');
-  await useSettingsStore.getState().completeOnboarding();
+  await useSettingsStore
+    .getState()
+    .updateSettings({ difficulty: 'hard', isFirstLaunch: false });
 
   const reloaded = await StorageService.getSettings();
   assert.equal(reloaded.difficulty, 'hard');
@@ -388,10 +399,10 @@ test('settings and statistics stores preserve concurrent updates', async () => {
   await resetAllStoresForTest();
 
   await Promise.all([
-    useSettingsStore.getState().updateDifficulty('hard'),
-    useSettingsStore.getState().updateUnlockDuration(15),
-    useSettingsStore.getState().updateMaxAttempts(5),
-    useSettingsStore.getState().completeOnboarding(),
+    useSettingsStore.getState().updateSettings({ difficulty: 'hard' }),
+    useSettingsStore.getState().updateSettings({ unlockDuration: 15 }),
+    useSettingsStore.getState().updateSettings({ maxAttempts: 5 }),
+    useSettingsStore.getState().updateSettings({ isFirstLaunch: false }),
   ]);
 
   const savedSettings = await StorageService.getSettings();
@@ -446,12 +457,14 @@ test('Phase 4 settings (theme, haptics, schedule) persist and sync schedule nati
     await resetAllStoresForTest();
 
     await Promise.all([
-      useSettingsStore.getState().updateTheme('dark'),
-      useSettingsStore.getState().updateHapticsEnabled(false),
-      useSettingsStore.getState().updateSchedule({
-        enabled: true,
-        startMinutes: 22 * 60,
-        endMinutes: 7 * 60,
+      useSettingsStore.getState().updateSettings({ theme: 'dark' }),
+      useSettingsStore.getState().updateSettings({ hapticsEnabled: false }),
+      useSettingsStore.getState().updateSettings({
+        schedule: {
+          enabled: true,
+          startMinutes: 22 * 60,
+          endMinutes: 7 * 60,
+        },
       }),
     ]);
 
@@ -501,9 +514,9 @@ test('App Lifecycle & Clock runs atomic midnight rollover, shared tick expiry, a
   const day1 = new Date(2026, 4, 10, 10, 0, 0).getTime();
   const day2 = new Date(2026, 4, 11, 8, 0, 0).getTime();
 
-  await useSettingsStore.getState().updateDifficulty('hard');
-  await useSettingsStore.getState().updateMaxAttempts(1);
-  await useSettingsStore.getState().updateCooldownDuration(5);
+  await useSettingsStore
+    .getState()
+    .updateSettings({ difficulty: 'hard', maxAttempts: 1, cooldownDuration: 5 });
   await useAppsStore.getState().addApp({
     id: 'app_life',
     name: 'Instagram',
@@ -558,4 +571,61 @@ test('App Lifecycle & Clock runs atomic midnight rollover, shared tick expiry, a
   assert.equal(useAppsStore.getState().apps.length, 0);
   assert.equal(useSettingsStore.getState().settings.difficulty, DEFAULT_SETTINGS.difficulty);
   assert.equal(useStatisticsStore.getState().stats.totalBlocks, 0);
+});
+
+test('App Catalog deduplicates protected/suggested/installed lists and filters search queries', () => {
+  const ig = createProtectedApp({
+    name: 'Instagram',
+    packageName: 'COM.INSTAGRAM.ANDROID',
+    icon: '📷',
+  });
+  const custom = createProtectedApp({ name: 'My Forum' });
+  assert.equal(custom.packageName, 'custom.my.forum');
+  assert.equal(custom.icon, '📱');
+
+  const suggested = [
+    { name: 'Instagram', packageName: 'com.instagram.android', icon: '📷' },
+    { name: 'TikTok', packageName: 'com.zhiliaoapp.musically', icon: '🎵' },
+  ];
+  const installed = [
+    { name: 'Instagram', packageName: 'com.instagram.android', icon: null },
+    { name: 'TikTok', packageName: 'com.zhiliaoapp.musically', icon: null },
+    { name: 'LinkedIn', packageName: 'com.linkedin.android', icon: 'data:image/png;base64,abc' },
+  ];
+
+  const full = buildAppCatalog([ig, custom], suggested, installed, '');
+  assert.equal(full.protectedApps.length, 2);
+  assert.deepEqual(full.suggestedApps.map((s) => s.name), ['TikTok']);
+  assert.deepEqual(full.installedApps.map((i) => i.name), ['LinkedIn']);
+
+  const filtered = buildAppCatalog([ig, custom], suggested, installed, 'linkedin');
+  assert.equal(filtered.protectedApps.length, 0);
+  assert.equal(filtered.suggestedApps.length, 0);
+  assert.deepEqual(filtered.installedApps.map((i) => i.name), ['LinkedIn']);
+});
+
+test('Statistics Insights compute streaks, 7-day activity bars, and motivational tiers', () => {
+  const ref = new Date(2026, 5, 10, 14, 0, 0); // 2026-06-10
+  const history = [
+    { date: '2026-06-08', blocks: 2, timeSavedMinutes: 3 },
+    { date: '2026-06-09', blocks: 1, timeSavedMinutes: 3 },
+    { date: '2026-06-10', blocks: 4, timeSavedMinutes: 6 },
+  ];
+
+  assert.equal(calculateCurrentStreak(history, ref), 3);
+  assert.equal(calculateCurrentStreak(history.slice(0, 2), ref), 2);
+  assert.equal(calculateCurrentStreak([history[0]], ref), 0);
+
+  const bars = buildWeeklyActivityBars(history, ref);
+  assert.equal(bars.length, 7);
+  assert.equal(bars[6].date, '2026-06-10');
+  assert.equal(bars[6].isToday, true);
+  assert.equal(bars[6].heightPct, 100);
+  assert.equal(bars[0].blocks, 0);
+  assert.equal(bars[0].heightPct, 6);
+
+  assert.equal(getMotivationalMessage(0, 0).emoji, '🎯');
+  assert.equal(getMotivationalMessage(2, 3).emoji, '🌱');
+  assert.match(getMotivationalMessage(5, 12).message, /12 minutes/);
+  assert.equal(getMotivationalMessage(15, 30).emoji, '🚀');
 });

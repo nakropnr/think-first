@@ -1,66 +1,25 @@
 /**
- * Time Formatting Service
- * 
- * Helper functions to format time values for display.
+ * Time Formatting & Schedule Window Utilities
+ *
+ * Pure date/time formatting and local-timezone helpers.
  */
 
-import type { DailyStatEntry, ProtectionSchedule } from '@/src/types';
+import type { ProtectionSchedule } from '@/src/types';
 
 /**
  * Format milliseconds remaining into "MM:SS" format
- * 
+ *
  * @param ms - Milliseconds remaining
  * @returns Formatted string like "05:32" or "0:47"
  */
 export function formatCountdown(ms: number): string {
   if (ms <= 0) return '0:00';
-  
+
   const totalSeconds = Math.ceil(ms / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  
+
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-}
-
-/**
- * Format minutes into human-readable string
- * 
- * @param minutes - Number of minutes
- * @returns "5 min", "1 hr 30 min", "2 hrs"
- */
-export function formatDuration(minutes: number): string {
-  if (minutes < 60) {
-    return `${minutes} min`;
-  }
-  
-  const hours = Math.floor(minutes / 60);
-  const remainingMinutes = minutes % 60;
-  
-  if (remainingMinutes === 0) {
-    return `${hours} ${hours === 1 ? 'hr' : 'hrs'}`;
-  }
-  
-  return `${hours} ${hours === 1 ? 'hr' : 'hrs'} ${remainingMinutes} min`;
-}
-
-/**
- * Get remaining milliseconds from a timestamp
- * 
- * @param timestamp - Target timestamp
- * @returns Milliseconds remaining (0 if past)
- */
-export function getMillisRemaining(timestamp: number | null): number {
-  if (!timestamp) return 0;
-  const remaining = timestamp - Date.now();
-  return Math.max(0, remaining);
-}
-
-/**
- * Check if a timestamp is still active (in the future)
- */
-export function isActive(timestamp: number | null): boolean {
-  if (!timestamp) return false;
-  return timestamp > Date.now();
 }
 
 /**
@@ -103,39 +62,6 @@ export function getShortWeekdayLabel(dateStr: string): string {
   if (!y || !m || !d) return '';
   const date = new Date(y, m - 1, d);
   return WEEKDAY_LABELS[date.getDay()] ?? '';
-}
-
-/**
- * Compute consecutive-day focus streak ending today (or yesterday if today
- * has no blocks yet so a streak stays alive until end of day).
- */
-export function calculateCurrentStreak(
-  dailyHistory: DailyStatEntry[],
-  referenceDate: Date = new Date()
-): number {
-  const activeDates = new Set(
-    dailyHistory.filter((entry) => entry.blocks > 0).map((entry) => entry.date)
-  );
-  if (activeDates.size === 0) return 0;
-
-  const year = referenceDate.getFullYear();
-  const month = referenceDate.getMonth();
-  const day = referenceDate.getDate();
-
-  const todayStr = getLocalDateString(referenceDate);
-  const startOffset = activeDates.has(todayStr) ? 0 : 1;
-
-  let streak = 0;
-  for (let offset = startOffset; offset < 365; offset++) {
-    const checkStr = getLocalDateString(new Date(year, month, day - offset));
-    if (activeDates.has(checkStr)) {
-      streak += 1;
-    } else {
-      break;
-    }
-  }
-
-  return streak;
 }
 
 /**
